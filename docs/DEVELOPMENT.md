@@ -1,0 +1,112 @@
+# Development
+
+## Local requirements
+
+- Windows x64 and PowerShell.
+- Visual Studio Community 2026 with x64 C++ tools and its bundled CMake tools.
+- An existing Splicelet Python checkout with its `.envs/video-tech` environment,
+  including Qt/FFmpeg headers, import libraries, tools and runtime DLLs.
+
+No installation or download is performed by this prototype. Python from the
+reference environment generates the executable icon at build time and runs the
+comparison probes; the C++ application itself does not use Python.
+
+The scripts default to the sibling checkout `../splicelet`. Set `-ReferenceRoot`
+on build, launch and tests to use another location. Run from the C++ project root:
+
+```powershell
+powershell -NoProfile -File scripts/build.ps1 -ReferenceRoot '<Python checkout>'
+powershell -NoProfile -File scripts/launch.ps1 -ReferenceRoot '<Python checkout>' -Source '<local media file>'
+```
+
+The build script detects Visual Studio with vswhere and configures its x64 CMake
+generator in Release mode. Runtime DLL/plugin paths are set within the launched
+PowerShell process; no global PATH or base Conda changes are needed. Generated
+files stay under `artifacts/`. The missing optional Vulkan-header CMake warning
+does not prevent this CPU-preview build.
+
+Output is `artifacts/build/Release/splicelet-cpp.exe`. Use the launch script or
+root CMD launcher to provide its DLL paths. This executable is not a portable
+folder or installer. Version and icon resources are generated at build time;
+rebuild after changing the reference version or the C++ source.
+
+## Checks
+
+```powershell
+powershell -NoProfile -File scripts/run-tests.ps1
+```
+
+This runs native sample-rounding/irregular-PTS/exact-time checks, then compares C++ and the
+unchanged Python decoder in isolated subprocesses. It verifies the reference
+integration fixture's manifest and generates additional short synthetic media
+under a unique `artifacts/verification-*` directory. No private recording is needed.
+FFmpeg is invoked as a process for fixture generation and application export.
+
+Comparisons cover beginning/late/tail seeks, video-only sources, VFR holds,
+mono 44.1 kHz AAC, a nonzero timestamp origin with resampling, and audio gaps.
+They compare complete PTS/anchor indexes, origin/duration, the first eight
+decoded RGB frames and up to one second of float PCM at each requested position.
+Exact equality is required; there is no tolerance masking PCM or pixel differences.
+
+Each case records index time, first-frame latency, subprocess wall/CPU time and
+peak working set. Index caches are isolated, so Python does not reuse an old
+index. C++ indexes both streams in one pass; Python follows its existing
+multi-pass/cache-writing implementation. These are comparisons of the current
+implementations, not a measurement of the language alone. They are single-run,
+low-resolution synthetic measurements, not an editor-wide performance claim.
+
+`scripts/verify_editing.py` adds isolated `artifacts/editing-tests-*` evidence:
+model states after every operation, reserves/IDs/history, linked selection, leading/
+internal/trailing gaps, empty timelines, VFR, 29.97 fps and resampled/audio-only material.
+Frame navigation is compared against the Python timeline schedule, including gaps.
+It compares full short-montage RGB schedules and PCM, exact video filter strings,
+and decoded MP4 PTS/pixels/audio against the unchanged Python exporter. Cases also
+cover one-frame/partial/selected exports, a frozen snapshot during edits, existing
+destinations and hardlink aliases, destination races, cancellation during PCM and
+encoding, source integrity and temporary cleanup. The filesystem must support
+hardlinks. No normalization/effects equivalence is claimed.
+
+For a focused comparison, configure the local runtime paths, then use its Python:
+
+```powershell
+. .\scripts\runtime.ps1
+& (Join-Path $ReferenceRoot '.envs\video-tech\python.exe') scripts/verify_editing.py --reference $ReferenceRoot --case audio-resampled
+```
+
+Omit `--case` to run all montage cases and the editing-window smoke. The editing
+smoke uses generated short media and actual QML mouse/key events for splitting,
+selection, Delete, Undo/Redo and gap closure, checks a black gap, exercises scope
+options, exports the montage and cancels the unsaved-close dialog. Evidence is
+in the comparison folder's `gui/` subdirectory. Native save-dialog interaction and
+subjective listening still need manual verification.
+
+The final muted smoke uses the actual QML window and checks source import,
+navigation, play/pause, rapid seeks, end-of-source, cancellation, keyboard
+shortcuts and a compact dark layout. Reports and screenshots are written to a
+unique `artifacts/smoke-*` folder. Run it independently with:
+
+```powershell
+powershell -NoProfile -File scripts/launch.ps1 -Source '<local media file>' -Muted -SmokeTest
+```
+
+Omit `-Muted` for an optional physical-device smoke. An automated device test or
+PCM comparison does not establish listening quality, perceived sync or hardware
+latency. Inspect the screenshots after QML changes and listen on the actual device.
+Use sources at least three seconds long for this scripted transport sequence.
+FFmpeg can log seek/keyframe or read-interruption diagnostics during these probes;
+the numerical comparison results determine whether fixture decoding matches.
+
+## Limits and distribution
+
+No full-editor, high-resolution, sustained playback, HDR/color-management or
+clean-machine distribution equivalence has been established. Existing project
+files are not opened by this prototype. The Python application and its export
+processing remain unchanged. Exact-time overflow is reported rather than silently
+rounded; arbitrary-precision Python timing equivalence outside the tested range
+has not been established. Windows x64 MSVC intrinsics implement checked wide
+intermediates; ARM and other compiler targets are not supported.
+
+The root license is inherited from Splicelet. Qt, FFmpeg and their dependencies
+retain their own terms. Reusing the current environment does not resolve the
+reference project's pending binary-distribution licensing questions. Keep
+executables, DLLs, environments, logs and fixtures out of public source downloads.

@@ -1,0 +1,288 @@
+#include "preview.h"
+#include "editing_probe.h"
+#include <QCommandLineParser>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocale>
+#include <QQmlApplicationEngine>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QQuickItem>
+#include <QKeyEvent>
+#include <QTest>
+#include <iostream>
+#include <cmath>
+#include "build_info.h"
+
+namespace {
+class FrameKeys final:public QObject {
+public:
+    FrameKeys(QQuickWindow* window,Preview* preview):window_(window),preview_(preview){}
+protected:
+    bool eventFilter(QObject* receiver,QEvent* event) override {
+        if(receiver!=window_||event->type()!=QEvent::KeyPress||!window_->property("transportKeysEnabled").toBool())return false;
+        auto* key=static_cast<QKeyEvent*>(event);
+        if(key->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))return false;
+        if(key->text()=="<"||key->key()==Qt::Key_Less){preview_->step(-1);event->accept();return true;}
+        if(key->text()==">"||key->key()==Qt::Key_Greater){preview_->step(1);event->accept();return true;}
+        return false;
+    }
+private:
+    QQuickWindow* window_;Preview* preview_;
+};
+QQuickItem* findVisual(QQuickItem* root,const QString& name) {
+    if(root->objectName()==name)return root;
+    for(auto* child:root->childItems())if(auto* found=findVisual(child,name))return found;
+    return nullptr;
+}
+void save(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() || !file.flush())
+        throw std::runtime_error("Cannot write probe output.");
+}
+int probe(const QCommandLineParser& parser) {
+    const auto output = parser.value("output");
+    if (output.isEmpty()) throw std::runtime_error("--probe requires --output (a new directory).");
+    if (QFileInfo::exists(output)) throw std::runtime_error("Probe output already exists. Choose a new directory.");
+    if (!QDir().mkpath(output)) throw std::runtime_error("Cannot create probe directory.");
+    const double position = parser.value("position").toDouble();
+    const int frameLimit = parser.value("count").toInt();
+    const double audioSeconds = parser.value("audio-seconds").toDouble();
+    if (!std::isfinite(position) || position < 0 || frameLimit < 1 || frameLimit > 100 ||
+        !std::isfinite(audioSeconds) || audioSeconds <= 0 || audioSeconds > 30)
+        throw std::runtime_error("Invalid probe limits.");
+    QElapsedTimer timer; timer.start();
+    const auto source = media::inspect(parser.value("probe").toStdString(), []{return false;});
+    const auto indexMs = timer.elapsed();
+    QJsonArray pts, anchors;
+    for (auto stamp : source.pts) pts.append(QString::number(stamp));
+    for (auto anchor : source.anchors) anchors.append(QJsonArray{QString::number(anchor.pts),QString::number(anchor.sample)});
+    QJsonArray frames;
+    timer.restart();
+    double firstFrameMs = -1;
+    media::video(source,position,true,[]{return false;},[&](media::Frame&& frame) {
+        if (firstFrameMs < 0) firstFrameMs = double(timer.nsecsElapsed()) / 1e6;
+        const QByteArrayView bytes(reinterpret_cast<const char*>(frame.rgb.data()),qsizetype(frame.rgb.size()));
+        frames.append(QJsonObject{{"position",frame.position},{"end",frame.end},{"width",frame.width},{"height",frame.height},
+            {"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())}});
+        return frames.size() < frameLimit;
+    });
+    std::vector<float> audio;
+    const size_t limit = size_t(std::llround(audioSeconds * 48000)) * 2;
+    media::audio(source,position,[]{return false;},[&](std::vector<float>&& samples) {
+        samples.resize(std::min(samples.size(),limit-audio.size()));
+        audio.insert(audio.end(),samples.begin(),samples.end());
+        return audio.size() < limit;
+    });
+    save(output + "/audio.f32",QByteArray(reinterpret_cast<const char*>(audio.data()),qsizetype(audio.size()*sizeof(float))));
+    QJsonObject report{{"version",BUILD_LABEL},{"path",QString::fromStdString(source.path)},
+        {"position",position},{"origin",source.origin},{"duration",source.duration},
+        {"hasVideo",source.video},{"hasAudio",source.audio},{"audioRate",source.audioRate},
+        {"videoTimeBase",QJsonArray{source.videoTimeBase.num,source.videoTimeBase.den}},
+        {"pts",pts},{"anchors",anchors},{"audioEnd",QString::number(source.audioEnd)},
+        {"frames",frames},{"indexMs",double(indexMs)},{"firstFrameMs",firstFrameMs},
+        {"audioFrames",double(audio.size()/2)}, {"ffmpegMode","linked libraries"}};
+    save(output + "/report.json",QJsonDocument(report).toJson());
+    std::cout << "Probe saved: " << output.toStdString() << '\n';
+    return 0;
+}
+}
+int main(int argc, char** argv) {
+    try {
+        qInstallMessageHandler([](QtMsgType type,const QMessageLogContext&,const QString& message) {
+            std::cerr<<message.toStdString()<<'\n';
+            if(type==QtFatalMsg)std::abort();
+        });
+        if (argc == 2 && QByteArray(argv[1]) == "--version") {
+            std::cout << BUILD_LABEL << '\n';
+            return 0;
+        }
+        QLocale::setDefault(QLocale::c());
+        bool headless = false;
+        for (int i=1;i<argc;++i) if (QByteArray(argv[i])=="--probe" || QByteArray(argv[i])=="--edit-probe" || QByteArray(argv[i])=="--self-test") headless = true;
+        if (headless && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM","offscreen");
+        QGuiApplication app(argc,argv);
+        app.setApplicationName("Splicelet C++ Prototype"); app.setOrganizationName("SpliceletCppPrototype");
+        app.setApplicationVersion(APP_DISPLAY_VERSION);
+        app.setWindowIcon(QIcon(":/assets/splicelet.svg"));
+        QQuickStyle::setStyle("Basic");
+        if (QFontDatabase::families().isEmpty()) {
+            const auto fonts = qEnvironmentVariable("SystemRoot") + "/Fonts/";
+            QFontDatabase::addApplicationFont(fonts+"segoeui.ttf");
+            QFontDatabase::addApplicationFont(fonts+"consola.ttf");
+        }
+        QCommandLineParser parser;
+        parser.setApplicationDescription("Splicelet native preview feasibility prototype");
+        parser.addHelpOption(); parser.addVersionOption();
+        parser.addPositionalArgument("source","Optional local media file.");
+        parser.addOption({"muted","Disable device output and use the wall clock."});
+        parser.addOption({"self-test","Check sample rounding and PTS navigation."});
+        parser.addOption({"probe","Write native decoder comparison data.","source"});
+        parser.addOption({"edit-probe","Exercise montage edits and export without a window.","source"});
+        parser.addOption({"script","JSON operation script for edit-probe.","path"});
+        parser.addOption({"output","New output directory for probe/smoke evidence.","directory"});
+        parser.addOption({"position","Probe seek position in seconds.","seconds","0"});
+        parser.addOption({"count","Probe video frame limit.","frames","8"});
+        parser.addOption({"audio-seconds","Probe PCM length.","seconds","1"});
+        parser.addOption({"smoke-test","Exercise the real QML window automatically."});
+        parser.addOption({"edit-smoke","Also exercise timeline editing and export (source at most 30 s)."});
+        parser.process(app);
+        std::cout << "Starting " << BUILD_LABEL << '\n';
+        if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
+        if (parser.isSet("probe")) return probe(parser);
+        if (parser.isSet("edit-probe"))return editingProbe(parser.value("edit-probe"),parser.value("script"),parser.value("output"));
+        auto* provider = new FrameProvider;
+        Preview preview(provider,parser.isSet("muted"));
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("frames",provider);
+        engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)},{"buildLabel",BUILD_LABEL}});
+        engine.load(QUrl("qrc:/qml/Main.qml"));
+        if (engine.rootObjects().isEmpty()) throw std::runtime_error("QML startup failed.");
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+        FrameKeys frameKeys(window,&preview);app.installEventFilter(&frameKeys);
+        QObject::connect(&app,&QCoreApplication::aboutToQuit,&preview,&Preview::close);
+        const auto files = parser.positionalArguments();
+        if (!files.isEmpty()) QTimer::singleShot(0,&preview,[&preview,files] { preview.open(QUrl::fromLocalFile(QFileInfo(files.front()).absoluteFilePath())); });
+        QTimer smokeTimer;
+        int phase = 0, oldRevision = 0;
+        QElapsedTimer total, phaseTime;
+        double previous = 0;
+        if (parser.isSet("smoke-test")) {
+            if (files.isEmpty() || parser.value("output").isEmpty()) throw std::runtime_error("Smoke requires a source and --output.");
+            if (QFileInfo::exists(parser.value("output"))) throw std::runtime_error("Smoke output already exists.");
+            QDir().mkpath(parser.value("output"));
+            total.start(); phaseTime.start();
+            QObject::connect(&smokeTimer,&QTimer::timeout,&app,[&] {
+                try {
+                    if (total.elapsed()>120000) throw std::runtime_error("Smoke timed out: " + preview.status().toStdString());
+                    const auto folder = parser.value("output");
+                    auto finishSmoke=[&] {
+                        save(folder+"/report.json",QJsonDocument(QJsonObject{{"passed",true},{"elapsedMs",double(total.elapsed())},
+                            {"importMs",preview.importMs()},{"seekMs",preview.seekMs()},{"audioStatus",preview.audioStatus()},
+                            {"editing",parser.isSet("edit-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
+                        smokeTimer.stop();preview.close();app.exit(0);
+                    };
+                    if (preview.status().startsWith("Playback failed") || preview.status().startsWith("Import failed"))
+                        throw std::runtime_error(preview.status().toStdString());
+                    if (phase==0 && preview.loaded() && !preview.busy()) {
+                        window->grabWindow().save(folder+"/loaded.png");
+                        oldRevision=preview.frameRevision(); preview.seek(std::min(180.,preview.duration()/2)); ++phase;
+                    } else if (phase==1 && !preview.busy() && (!preview.hasVideo() || preview.frameRevision()>oldRevision)) {
+                        window->grabWindow().save(folder+"/seek.png");
+                        previous=preview.position(); preview.toggle(); phaseTime.restart(); ++phase;
+                    } else if (phase==2 && phaseTime.elapsed()>1200 && !preview.busy()) {
+                        if (preview.position()<=previous+.1) throw std::runtime_error("Transport clock did not advance.");
+                        preview.toggle(); ++phase;
+                    } else if (phase==3 && !preview.busy()) {
+                        preview.seek(0.); preview.seek(preview.duration()*.2); preview.seek(preview.duration()*.8); ++phase;
+                    } else if (phase==4 && !preview.busy()) {
+                        if (std::abs(preview.position()-preview.duration()*.8)>1.) throw std::runtime_error("Stale seek was published.");
+                        preview.seek(std::max(0.,preview.duration()-.12)); preview.toggle(); phaseTime.restart(); ++phase;
+                    } else if (phase==5 && !preview.playing() && !preview.busy()) {
+                        window->grabWindow().save(folder+"/end.png");
+                        window->setProperty("dark",true); window->resize(760,560);
+                        QTest::keyClick(window,Qt::Key_Home); phaseTime.restart(); ++phase;
+                    } else if (phase==6 && !preview.busy() && phaseTime.elapsed()>300) {
+                        if (preview.position()>.001) throw std::runtime_error("Home shortcut failed.");
+                        window->grabWindow().save(folder+"/dark-compact.png");
+                        QTest::keyClick(window,Qt::Key_Greater); phaseTime.restart(); ++phase;
+                    } else if (phase==7 && !preview.busy() && phaseTime.elapsed()>300) {
+                        if (preview.position()<=0) throw std::runtime_error("Frame-step shortcut failed.");
+                        QTest::keyClick(window,Qt::Key_Space); phaseTime.restart(); ++phase;
+                    } else if (phase==8 && !preview.busy() && phaseTime.elapsed()>600) {
+                        if (!preview.playing()) throw std::runtime_error("Play shortcut failed.");
+                        QTest::keyClick(window,Qt::Key_Space); phaseTime.restart(); ++phase;
+                    } else if (phase==9 && !preview.busy() && phaseTime.elapsed()>100) {
+                        if (preview.playing()) throw std::runtime_error("Pause shortcut failed.");
+                        preview.open(QUrl::fromLocalFile(QFileInfo(files.front()).absoluteFilePath())); preview.cancelImport();
+                        if (!preview.loaded()) throw std::runtime_error("Cancelled import discarded the source.");
+                        preview.open(QUrl::fromLocalFile(folder+"/does-not-exist.mkv"));
+                        if (!preview.loaded()) throw std::runtime_error("Failed import discarded the source.");
+                        if(parser.isSet("edit-smoke")) {
+                            if(preview.duration()>30)throw std::runtime_error("Edit smoke requires a source at most 30 seconds long.");
+                            previous=preview.duration();preview.seek(previous*.2);phase=10;
+                        }else finishSmoke();
+                    } else if(phase==10&&!preview.busy()) {
+                        QTest::keyClick(window,Qt::Key_C);phase=11;
+                    } else if(phase==11&&!preview.busy()) {
+                        if(preview.clips().size()!=2)throw std::runtime_error("Split shortcut failed.");
+                        preview.seek(previous*.5);phase=12;
+                    } else if(phase==12&&!preview.busy()) {
+                        QTest::keyClick(window,Qt::Key_C);phase=13;
+                    } else if(phase==13&&!preview.busy()) {
+                        if(preview.clips().size()!=3)throw std::runtime_error("Second split failed.");
+                        auto* clip=findVisual(window->contentItem(),"clip_0_1");
+                        if(!clip)throw std::runtime_error("Timeline clip not found.");
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,clip->mapToScene(QPointF(clip->width()/2,clip->height()/2)).toPoint());
+                        QTest::keyClick(window,Qt::Key_Delete);phase=14;
+                    } else if(phase==14&&!preview.busy()) {
+                        if(preview.clips().size()!=2||preview.gaps().size()!=1)throw std::runtime_error("Delete did not leave a gap.");
+                        window->grabWindow().save(folder+"/gap.png");
+                        auto gap=preview.gaps().first().toMap();preview.seek((gap["start"].toDouble()+gap["end"].toDouble())/2);phase=15;
+                    } else if(phase==15&&!preview.busy()) {
+                        auto image=provider->requestImage({},nullptr,{});
+                        if(image.pixelColor(image.width()/2,image.height()/2)!=QColor(Qt::black))throw std::runtime_error("Gap preview is not black.");
+                        QTest::keyClick(window,Qt::Key_Z,Qt::ControlModifier);QTest::keyClick(window,Qt::Key_Y,Qt::ControlModifier);
+                        auto* gap=findVisual(window->contentItem(),"gap_0");
+                        if(!gap)throw std::runtime_error("Gap disappeared after Undo/Redo.");
+                        QTest::mouseMove(window,gap->mapToScene(QPointF(gap->width()/2,gap->height()/2)).toPoint());
+                        phaseTime.restart();phase=16;
+                    } else if(phase==16&&!preview.busy()&&phaseTime.elapsed()>200) {
+                        auto* button=findVisual(window->contentItem(),"gapRemove_0");
+                        if(!button||!button->isVisible())throw std::runtime_error("Gap removal control is not reachable.");
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(QPointF(button->width()/2,button->height()/2)).toPoint());phase=17;
+                    } else if(phase==17&&!preview.busy()) {
+                        if(!preview.gaps().isEmpty()||preview.duration()>=previous)throw std::runtime_error("Gap removal failed.");
+                        window->grabWindow().save(folder+"/edited.png");
+                        QTest::keyClick(window,Qt::Key_E,Qt::ControlModifier);phaseTime.restart();phase=171;
+                    } else if(phase==171&&phaseTime.elapsed()>150) {
+                        auto* scope=window->findChild<QObject*>("exportScopeAll");
+                        if(!scope||!scope->property("checked").toBool())throw std::runtime_error("Export did not default to All.");
+                        window->grabWindow().save(folder+"/export-options.png");
+                        QTest::keyClick(window,Qt::Key_Escape);preview.selectClip(0);phaseTime.restart();phase=172;
+                    } else if(phase==172&&phaseTime.elapsed()>150) {
+                        if(preview.isExporting())throw std::runtime_error("Cancelled options started an export.");
+                        QTest::keyClick(window,Qt::Key_E,Qt::ControlModifier);phaseTime.restart();phase=173;
+                    } else if(phase==173&&phaseTime.elapsed()>150) {
+                        auto* selected=qobject_cast<QQuickItem*>(window->findChild<QObject*>("exportScopeSelected"));
+                        if(!selected||!selected->isEnabled())throw std::runtime_error("Selected export is unavailable with selected clips.");
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,selected->mapToScene(QPointF(selected->width()/2,selected->height()/2)).toPoint());
+                        if(!selected->property("checked").toBool())throw std::runtime_error("Cannot choose Selected export.");
+                        QTest::keyClick(window,Qt::Key_Escape);phaseTime.restart();phase=174;
+                    } else if(phase==174&&phaseTime.elapsed()>150) {
+                        QTest::keyClick(window,Qt::Key_E,Qt::ControlModifier);phaseTime.restart();phase=175;
+                    } else if(phase==175&&phaseTime.elapsed()>150) {
+                        auto* scope=window->findChild<QObject*>("exportScopeAll");
+                        if(!scope||!scope->property("checked").toBool())throw std::runtime_error("Export scope was not reset to All.");
+                        QTest::keyClick(window,Qt::Key_Escape);
+                        preview.exportTo(QUrl::fromLocalFile(folder+"/edited.mp4"));phase=18;
+                    } else if(phase==18&&!preview.isExporting()) {
+                        if(!QFileInfo::exists(folder+"/edited.mp4")||!preview.exportStatus().startsWith("Exported:"))
+                            throw std::runtime_error("GUI export failed: "+preview.exportStatus().toStdString());
+                        window->close();phaseTime.restart();phase=19;
+                    } else if(phase==19&&phaseTime.elapsed()>200) {
+                        auto* dialog=window->findChild<QObject*>("discardChangesDialog");
+                        if(!dialog||!dialog->property("visible").toBool())throw std::runtime_error("Unsaved-close confirmation missing.");
+                        window->grabWindow().save(folder+"/discard-confirmation.png");
+                        QTest::keyClick(window,Qt::Key_Escape);phaseTime.restart();phase=20;
+                    } else if(phase==20&&phaseTime.elapsed()>150) {
+                        if(!window->isVisible())throw std::runtime_error("Cancel closed the edited window.");finishSmoke();
+                    }
+                } catch (const std::exception& error) {
+                    save(parser.value("output")+"/report.json",QJsonDocument(QJsonObject{{"passed",false},{"error",error.what()}}).toJson());
+                    smokeTimer.stop(); app.exit(1);
+                }
+            });
+            smokeTimer.start(50);
+        }
+        return app.exec();
+    } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+}

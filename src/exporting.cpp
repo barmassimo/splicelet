@@ -1,0 +1,167 @@
+#include "exporting.h"
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cmath>
+#include <windows.h>
+
+namespace exporting {
+namespace {
+QString number(double value,int decimals=12) {return QString::number(value,'f',decimals);}
+void error(const QString& text) {throw std::runtime_error(text.toStdString());}
+std::vector<edit::Part> visible(const Spec& spec) {
+    std::vector<edit::Part> result;
+    for(const auto& p:spec.parts)if(p.end.seconds()>spec.start+1e-6&&p.start.seconds()<spec.end-1e-6)result.push_back(p);
+    return result;
+}
+QString graph(const Spec& spec,const std::vector<edit::Part>& parts) {
+    auto& s=*spec.source;QStringList chains,labels;double cursor=spec.start;
+    auto black=[&](double start,double end) {
+        QString label=QString("g%1").arg(labels.size());
+        chains<<QString("color=c=black:s=%1x%2:r=%3:d=%4,settb=AVTB,setpts=PTS+%5/TB[%6]")
+            .arg(s.width).arg(s.height).arg(number(s.fps)).arg(number(end-start)).arg(number(start)).arg(label);
+        labels<<"["+label+"]";
+    };
+    double tb=double(s.videoTimeBase.num)/s.videoTimeBase.den;
+    for(size_t i=0;i<parts.size();++i) {
+        const auto& p=parts[i];double start=p.start.seconds(),end=p.end.seconds();
+        if(start>cursor+1e-6)black(cursor,std::min(start,spec.end));
+        if(!s.video) {black(std::max(start,spec.start),std::min(end,spec.end));cursor=end;continue;}
+        int64_t last=static_cast<int64_t>(std::nearbyint((p.sourceEnd.seconds()+s.origin)/tb));
+        double target=(p.sourceStart.seconds()+s.origin+std::max(0.,spec.start-start))/tb;
+        auto it=std::upper_bound(s.pts.begin(),s.pts.end(),target);
+        auto frame=std::max(p.range.first,it==s.pts.begin()?size_t(0):size_t(it-s.pts.begin()-1));
+        int64_t first=s.pts[std::min(p.range.end-1,frame)];
+        double limit=(p.sourceStart.seconds()+s.origin+spec.end-start)/tb;
+        last=std::min(last,static_cast<int64_t>(std::ceil(limit-1e-6)));
+        double sw=s.width*double(s.aspect.num)/s.aspect.den,sh=s.height;
+        if(s.rotation==90||s.rotation==270)std::swap(sw,sh);
+        double scale=std::min(s.width/sw,s.height/sh);
+        int w=std::max(1,int(std::nearbyint(sw*scale))),h=std::max(1,int(std::nearbyint(sh*scale)));
+        QString rotation=s.rotation==90?",transpose=clock":s.rotation==270?",transpose=cclock":s.rotation==180?",hflip,vflip":"";
+        QString fit=rotation+QString(",scale=%1:%2:flags=bilinear,setsar=1,pad=%3:%4:%5:%6:black")
+            .arg(w).arg(h).arg(s.width).arg(s.height).arg((s.width-w)/2).arg((s.height-h)/2);
+        QString label=QString("p%1").arg(i);
+        chains<<QString("[%1:v:0]trim=start_pts=%2:end_pts=%3,settb=AVTB,setpts='max(PTS-%4/TB+%5/TB,%6/TB)'%7[%8]")
+            .arg(i).arg(first).arg(last).arg(number(p.sourceStart.seconds()+s.origin)).arg(number(start)).arg(number(spec.start)).arg(fit).arg(label);
+        labels<<"["+label+"]";cursor=end;
+    }
+    if(cursor<spec.end-1e-6)black(cursor,spec.end);
+    if(labels.isEmpty())error("The export window is empty.");
+    QString result=chains.join(';')+";"+labels.join("");
+    result+=labels.size()==1?"null":QString("interleave=nb_inputs=%1:duration=longest").arg(labels.size());
+    return result+QString(",trim=start=%1:end=%2,setpts=PTS-%1/TB").arg(number(spec.start)).arg(number(spec.end));
+}
+void cleanup(const QString& path,const QString& parent) {
+    QFileInfo info(path);DWORD attributes=GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16()));
+    if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_REPARSE_POINT)||info.isSymLink()||
+       !info.fileName().startsWith(".video-export-")||
+       QFileInfo(info.canonicalFilePath()).dir().canonicalPath().compare(parent,Qt::CaseInsensitive)!=0)
+        error("Unexpected temporary path: cleanup stopped.");
+    if(!QDir(path).removeRecursively())error("Could not remove the validated export temporary directory.");
+}
+}
+QString validateDestination(const QString& source,const QString& destination) {
+    QFileInfo src(source),dest(destination);
+    if(!src.isFile())error("The original source is unavailable.");
+    if(dest.exists()||dest.isSymLink())error("The destination already exists. Choose a new name.");
+    QString parent=dest.dir().canonicalPath();
+    if(parent.isEmpty()||!QFileInfo(parent).isDir())error("The destination folder does not exist.");
+    QString resolved=QDir(parent).filePath(dest.fileName());
+    if(resolved.compare(src.canonicalFilePath(),Qt::CaseInsensitive)==0)error("The original file cannot be used as the destination.");
+    if(dest.suffix().compare("mp4",Qt::CaseInsensitive)!=0)error("Choose a file name with the .mp4 extension.");
+    return resolved;
+}
+QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered) {
+    const auto& s=*spec.source;auto parts=visible(spec);int count=std::max(1,int(parts.size()));
+    QStringList args{executable,"-hide_banner","-v","error","-nostats","-n","-copyts"};
+    double tb=double(s.videoTimeBase.num)/s.videoTimeBase.den;
+    for(int i=0;i<count;++i) {
+        args<<"-threads"<<"1"<<"-noautorotate";
+        if(i<int(parts.size())&&s.video) {
+            auto& p=parts[size_t(i)];double first=p.sourceStart.seconds()+s.origin+std::max(0.,spec.start-p.start.seconds());
+            auto it=std::upper_bound(s.pts.begin(),s.pts.end(),first/tb);
+            auto frame=std::clamp(it==s.pts.begin()?size_t(0):size_t(it-s.pts.begin()-1),p.range.first,p.range.end-1);
+            first=s.pts[frame]*tb;double last=p.sourceEnd.seconds()+s.origin;
+            if(first>=s.containerOrigin) {
+                auto seek=static_cast<int64_t>(std::floor(first-s.containerOrigin));
+                args<<"-ss"<<QString::number(seek)<<"-t"<<QString::number(std::max<int64_t>(1,static_cast<int64_t>(std::ceil(last-s.containerOrigin))+1-seek));
+            }
+        }
+        args<<"-i"<<QString::fromStdString(s.path);
+    }
+    if(s.audio)args<<"-f"<<"f32le"<<"-ar"<<"48000"<<"-ac"<<"2"<<"-i"<<pcm;
+    args<<"-filter_complex"<<graph(spec,parts)+"[v]"<<"-map"<<"[v]";
+    if(s.audio)args<<"-map"<<QString("%1:a:0").arg(count)<<"-c:a"<<"aac"<<"-b:a"<<"320k";
+    else args<<"-an";
+    args<<"-c:v"<<"libx264"<<"-preset"<<"veryfast"<<"-crf"<<"18"<<"-pix_fmt"<<"yuv420p"<<"-threads"<<"4"
+        <<"-fps_mode"<<"vfr"<<"-enc_time_base:v"<<QString("1:%1").arg(s.video?s.videoTimeBase.den:s.audioRate)
+        <<"-t"<<number(spec.end-spec.start,9)<<"-movflags"<<"+faststart"<<"-stats_period"<<"0.2"<<"-progress"<<"pipe:1"<<rendered;
+    return args;
+}
+Result render(const Spec& spec,const QString& destination,const QString& executable,std::atomic<bool>& cancelled,
+    std::mutex& finalizeLock,const Progress& progress) {
+    QString directory,parent;Result result;
+    try {
+        if(!spec.source||spec.parts.empty()||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
+        if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
+        QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
+        parent=QFileInfo(dest).dir().canonicalPath();
+        QTemporaryDir temp(QDir(parent).filePath(".video-export-XXXXXX"));temp.setAutoRemove(false);
+        if(!temp.isValid())error("Could not create the export temporary directory.");
+        directory=temp.path();QString pcm=directory+"/audio.f32le",rendered=directory+"/render.mp4";
+        if(spec.source->audio) {
+            QFile file(pcm);
+            if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly))error("Cannot create temporary PCM.");
+            int64_t total=std::max<int64_t>(1,int64_t(std::nearbyint(spec.end*48000))-int64_t(std::nearbyint(spec.start*48000))),written=0;
+            montage::audio(*spec.source,spec.parts,spec.duration,spec.start,spec.end,[&]{return cancelled.load();},[&](std::vector<float>&& samples) {
+                auto bytes=qint64(samples.size()*sizeof(float));
+                if(file.write(reinterpret_cast<const char*>(samples.data()),bytes)!=bytes)error("Cannot write temporary PCM.");
+                written+=int64_t(samples.size()/2);
+                if(progress)progress(std::min(.1,.1*double(written)/total),"Preparing audio...");
+                return !cancelled.load();
+            });
+            if(!file.flush())error("Cannot flush temporary PCM.");
+        }
+        if(!cancelled) {
+            auto args=command(spec,executable,pcm,rendered);args.removeFirst();QProcess process;
+            process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* arguments){arguments->flags|=CREATE_NO_WINDOW;});
+            process.setStandardErrorFile(directory+"/ffmpeg.log");process.start(executable,args);
+            if(!process.waitForStarted(5000))error("Could not start FFmpeg: "+process.errorString());
+            if(progress)progress(.1,"Exporting MP4...");
+            QElapsedTimer cancelTime;QByteArray pending;
+            while(process.state()!=QProcess::NotRunning) {
+                if(cancelled) {
+                    if(!cancelTime.isValid()) {cancelTime.start();process.write("q\n");}
+                    else if(cancelTime.elapsed()>4000)process.kill();
+                    else if(cancelTime.elapsed()>2000)process.terminate();
+                }
+                process.waitForReadyRead(25);pending+=process.readAllStandardOutput();
+                while(pending.contains('\n')) {
+                    auto end=pending.indexOf('\n');auto line=pending.left(end).trimmed();pending.remove(0,end+1);
+                    if(line.startsWith("out_time_us=")&&progress) {
+                        bool ok=false;double value=line.mid(12).toDouble(&ok);
+                        if(ok)progress(std::min(.99,.1+.89*std::max(0.,value/1e6/(spec.end-spec.start))),"Exporting MP4...");
+                    }
+                }
+            }
+            if(!cancelled&&(process.exitStatus()!=QProcess::NormalExit||process.exitCode()!=0)) {
+                QFile log(directory+"/ffmpeg.log");if(!log.open(QIODevice::ReadOnly))error("FFmpeg failed and its log could not be read.");error(QString::fromUtf8(log.readAll().right(4000)));
+            }
+            std::lock_guard lock(finalizeLock);
+            if(!cancelled) {
+                if(!MoveFileExW(reinterpret_cast<LPCWSTR>(rendered.utf16()),reinterpret_cast<LPCWSTR>(dest.utf16()),0))
+                    error("Could not publish the export. The destination may have been created during rendering.");
+                result={"success","Exported: "+dest};if(progress)progress(1.,"Completed");
+            }
+        }
+        if(cancelled)result={"cancelled","Export cancelled."};
+    } catch(const std::exception& e) {result={"error",QString::fromUtf8(e.what())};}
+    if(!directory.isEmpty())try{cleanup(directory,parent);}catch(const std::exception& e){result={"error",QString::fromUtf8(e.what())};}
+    return result;
+}
+}

@@ -1,0 +1,79 @@
+#include "editing_probe.h"
+#include "exporting.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cmath>
+
+namespace {
+void save(const QString& path,const QByteArray& data){QFile f(path);if(!f.open(QIODevice::WriteOnly|QIODevice::NewOnly)||f.write(data)!=data.size())throw std::runtime_error("Cannot write probe evidence.");}
+QJsonArray ranges(const std::vector<edit::Range>& data){QJsonArray a;for(auto r:data)a.append(QJsonArray{double(r.first),double(r.end)});return a;}
+QJsonObject snapshot(const edit::Model& model) {
+    QJsonArray clips,selected,gaps;
+    for(auto& c:model.state().clips)clips.append(QJsonObject{{"id",double(c.id)},{"start",c.start.seconds()},{"end",model.end(c).seconds()},
+        {"first",double(c.range.first)},{"last",double(c.range.end)},{"left",ranges(c.leftReserve)},{"right",ranges(c.rightReserve)}});
+    for(auto id:model.state().selected)selected.append(double(id));
+    for(auto [a,b]:model.gaps())gaps.append(QJsonArray{a.seconds(),b.seconds()});
+    return {{"clips",clips},{"selected",selected},{"gaps",gaps},{"duration",model.state().extent.seconds()},
+        {"nextId",double(model.state().nextId)},{"canUndo",model.canUndo()},{"canRedo",model.canRedo()},{"dirty",model.dirty()}};
+}
+}
+int editingSelfTest() {
+    if(!(edit::Time(1,3)+edit::Time(1,6)==edit::Time(1,2)))return 10;
+    if(!(edit::Time(INT64_MAX,2)<edit::Time(INT64_MAX,1)))return 11;
+    bool rejected=false;try{auto impossible=edit::Time(INT64_MAX)*2;(void)impossible;}catch(const std::overflow_error&){rejected=true;}
+    return rejected?0:12;
+}
+int editingProbe(const QString& path,const QString& scriptPath,const QString& output) {
+    if(output.isEmpty()||QFileInfo::exists(output)||!QDir().mkpath(output))throw std::runtime_error("Choose a new probe output directory.");
+    QFile script(scriptPath);if(!script.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read edit probe script.");
+    QJsonParseError parse;auto doc=QJsonDocument::fromJson(script.readAll(),&parse);
+    if(parse.error!=QJsonParseError::NoError||!doc.isObject())throw std::runtime_error("Invalid edit probe script.");
+    auto settings=doc.object();auto source=std::make_shared<media::Index>(media::inspect(path.toStdString(),[]{return false;}));
+    edit::Model model(*source);QJsonArray states;states.append(snapshot(model));
+    for(auto value:settings["operations"].toArray()) {
+        auto op=value.toObject();QString name=op["op"].toString();
+        if(name=="split")model.split(op["position"].toDouble());
+        else if(name=="select")model.select(size_t(op["index"].toInt()),op["toggle"].toBool(),op["extend"].toBool());
+        else if(name=="delete")model.erase();else if(name=="gap")model.removeGap(size_t(op["index"].toInt()));
+        else if(name=="undo")model.undo();else if(name=="redo")model.redo();
+        else throw std::runtime_error("Unknown edit probe operation.");
+        states.append(snapshot(model));
+    }
+    QJsonArray frames,exports,navigation;
+    for(double position:{0.,model.state().extent.seconds()*.2,model.state().extent.seconds()*.4,model.state().extent.seconds()*.8,model.state().extent.seconds()})
+        navigation.append(QJsonObject{{"position",position},{"previous",model.step(position,-1)},{"next",model.step(position,1)}});
+    if(settings["render"].toBool(true)&&model.state().extent.seconds()>0) {
+        if(model.state().extent.seconds()>30)throw std::runtime_error("Rendering probes are limited to 30 seconds.");
+        montage::video(*source,model.parts(),model.state().extent.seconds(),0,true,[]{return false;},[&](media::Frame&& f) {
+            auto hash=QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(f.rgb.data()),qsizetype(f.rgb.size())),QCryptographicHash::Sha256).toHex();
+            frames.append(QJsonObject{{"position",f.position},{"sha256",QString::fromLatin1(hash)}});return true;
+        });
+        QFile pcm(output+"/audio.f32");if(!pcm.open(QIODevice::WriteOnly|QIODevice::NewOnly))throw std::runtime_error("Cannot write probe PCM.");
+        montage::audio(*source,model.parts(),model.state().extent.seconds(),0,model.state().extent.seconds(),[]{return false;},[&](std::vector<float>&& samples) {
+            auto size=qint64(samples.size()*4);if(pcm.write(reinterpret_cast<const char*>(samples.data()),size)!=size)throw std::runtime_error("PCM probe write failed.");return true;
+        });
+    }
+    for(auto value:settings["exports"].toArray()) {
+        auto options=value.toObject();double start=0,end=model.state().extent.seconds();
+        if(options["selected"].toBool()) {auto window=model.selectionWindow();if(!window)throw std::runtime_error("No selected interval.");start=window->first;end=window->second;}
+        if(options.contains("start"))start=options["start"].toDouble();if(options.contains("end"))end=options["end"].toDouble();
+        exporting::Spec spec{source,model.parts(),model.state().extent.seconds(),start,end};
+        QString name=QFileInfo(options["name"].toString("export.mp4")).fileName(),dest=output+"/"+name;
+        if(options["destination"].isString())dest=options["destination"].toString();
+        std::atomic<bool> cancel{false};std::mutex lock;bool raced=false,snapshotEdited=false;
+        auto result=exporting::render(spec,dest,qEnvironmentVariable("SPLICELET_FFMPEG"),cancel,lock,[&](double progress,const QString&) {
+            if(options.contains("cancelAt")&&progress>=options["cancelAt"].toDouble())cancel=true;
+            if(options["race"].toBool()&&progress>=.1&&!raced){save(dest,"racing destination");raced=true;}
+            if(options["snapshotEdit"].toBool()&&progress>=.1&&!snapshotEdited){model.select(0);model.erase();snapshotEdited=true;}
+        });
+        auto args=spec.parts.empty()?QStringList{}:exporting::command(spec,qEnvironmentVariable("SPLICELET_FFMPEG"),"audio.f32le","render.mp4");
+        exports.append(QJsonObject{{"name",name},{"state",result.state},{"message",result.message},{"snapshotEdited",snapshotEdited},{"command",QJsonArray::fromStringList(args)}});
+    }
+    save(output+"/report.json",QJsonDocument(QJsonObject{{"states",states},{"frames",frames},{"exports",exports},{"navigation",navigation}}).toJson());
+    return 0;
+}

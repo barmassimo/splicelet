@@ -1,0 +1,158 @@
+#pragma once
+#include "media.h"
+#include "exporting.h"
+#include <QVariantList>
+#include <QAudioSink>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QMutex>
+#include <QObject>
+#include <QQuickImageProvider>
+#include <QTimer>
+#include <QUrl>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+class FrameProvider final : public QQuickImageProvider {
+public:
+    FrameProvider();
+    QImage requestImage(const QString&, QSize*, const QSize&) override;
+    void put(QImage image);
+private:
+    QMutex mutex_;
+    QImage image_;
+};
+
+class Preview final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool importing READ importing NOTIFY changed)
+    Q_PROPERTY(bool playing READ playing NOTIFY changed)
+    Q_PROPERTY(bool hasVideo READ hasVideo NOTIFY changed)
+    Q_PROPERTY(bool hasAudio READ hasAudio NOTIFY changed)
+    Q_PROPERTY(double duration READ duration NOTIFY editChanged)
+    Q_PROPERTY(QVariantList clips READ clips NOTIFY editChanged)
+    Q_PROPERTY(QVariantList gaps READ gaps NOTIFY editChanged)
+    Q_PROPERTY(bool hasClips READ hasClips NOTIFY editChanged)
+    Q_PROPERTY(bool dirty READ dirty NOTIFY editChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY editChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY editChanged)
+    Q_PROPERTY(int selectionCount READ selectionCount NOTIFY editChanged)
+    Q_PROPERTY(bool exporting READ isExporting NOTIFY exportChanged)
+    Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
+    Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
+    Q_PROPERTY(QUrl suggestedExportUrl READ suggestedExportUrl NOTIFY editChanged)
+    Q_PROPERTY(double position READ position NOTIFY changed)
+    Q_PROPERTY(double progress READ progress NOTIFY changed)
+    Q_PROPERTY(double importMs READ importMs NOTIFY changed)
+    Q_PROPERTY(double seekMs READ seekMs NOTIFY changed)
+    Q_PROPERTY(double displayAspect READ displayAspect NOTIFY changed)
+    Q_PROPERTY(int frameRevision READ frameRevision NOTIFY frameChanged)
+    Q_PROPERTY(QString sourceName READ sourceName NOTIFY changed)
+    Q_PROPERTY(QString mediaDetails READ mediaDetails NOTIFY changed)
+    Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
+    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed)
+public:
+    explicit Preview(FrameProvider* provider, bool muted, QObject* parent = nullptr);
+    ~Preview() override;
+    bool loaded() const { return bool(source_); }
+    bool busy() const { return importing_ || buffering_; }
+    bool importing() const { return importing_; }
+    bool playing() const { return playing_; }
+    bool hasVideo() const { return source_ && source_->video; }
+    bool hasAudio() const { return source_ && source_->audio; }
+    double duration() const { return timeline_ ? timeline_->state().extent.seconds() : 0.; }
+    QVariantList clips() const;
+    QVariantList gaps() const;
+    bool hasClips() const { return timeline_&&!timeline_->state().clips.empty(); }
+    bool dirty() const { return timeline_&&timeline_->dirty(); }
+    bool canUndo() const { return timeline_&&timeline_->canUndo(); }
+    bool canRedo() const { return timeline_&&timeline_->canRedo(); }
+    int selectionCount() const { return timeline_?int(timeline_->state().selected.size()):0; }
+    bool isExporting() const {return exporting_;}
+    double exportProgress() const {return exportProgress_;}
+    QString exportStatus() const {return exportStatus_;}
+    QUrl suggestedExportUrl() const;
+    double position() const { return position_; }
+    double progress() const { return progress_; }
+    double importMs() const { return importMs_; }
+    double seekMs() const { return seekMs_; }
+    double displayAspect() const;
+    int frameRevision() const { return revision_; }
+    QString sourceName() const;
+    QString mediaDetails() const;
+    QString status() const { return status_; }
+    QString audioStatus() const { return audioStatus_; }
+    double volume() const { return volume_; }
+    void setVolume(double value);
+    Q_INVOKABLE void open(const QUrl& url);
+    Q_INVOKABLE void cancelImport();
+    Q_INVOKABLE void toggle();
+    Q_INVOKABLE void seek(double position);
+    Q_INVOKABLE void step(int direction);
+    Q_INVOKABLE void cut();
+    Q_INVOKABLE void selectClip(int index,bool toggle=false,bool extend=false);
+    Q_INVOKABLE void deleteSelected();
+    Q_INVOKABLE void removeGap(int index);
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+    Q_INVOKABLE void exportTo(const QUrl& destination,bool selected=false);
+    Q_INVOKABLE void cancelExport();
+    Q_INVOKABLE QString formatTime(double seconds) const;
+    Q_INVOKABLE void close();
+Q_SIGNALS:
+    void changed();
+    void frameChanged();
+    void editChanged();
+    void exportChanged();
+private:
+    struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
+        std::shared_ptr<const std::vector<edit::Part>> parts; double duration; };
+    void edited(bool success);
+    void runImport(std::stop_token stop);
+    void runDecoder(bool audio, std::stop_token stop);
+    void request(double position, bool playing);
+    void stopSink();
+    void tick();
+    void show(media::Frame&& frame);
+    void pumpAudio();
+    void setupSink();
+    FrameProvider* provider_;
+    bool muted_, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
+    bool int16_ = false;
+    double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;
+    int revision_ = 0;
+    QString status_ = "Import a source to begin.", audioStatus_;
+    std::shared_ptr<const media::Index> source_;
+    std::shared_ptr<edit::Model> timeline_;
+    std::jthread exportThread_;
+    std::atomic<bool> exportCancelled_{false};
+    std::mutex finalizeLock_;
+    bool exporting_=false;
+    double exportProgress_=0;
+    QString exportStatus_;
+    std::unique_ptr<QAudioSink> sink_;
+    QIODevice* io_ = nullptr;
+    QByteArray audioPending_;
+    QTimer timer_;
+    QElapsedTimer wall_, seekTimer_;
+    std::atomic<uint64_t> generation_{0}, importGeneration_{0};
+    std::atomic<double> previewClock_{-1};
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::optional<std::pair<uint64_t, std::string>> importJob_;
+    std::optional<Request> videoJob_, audioJob_;
+    std::deque<media::Frame> frames_;
+    std::deque<std::vector<float>> audio_;
+    size_t audioSamples_ = 0;
+    bool videoEof_ = true, audioEof_ = true;
+    QString decoderError_;
+    std::jthread importThread_, videoThread_, audioThread_;
+};
