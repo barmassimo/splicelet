@@ -57,7 +57,12 @@ ApplicationWindow {
         }
     }
     function choose() { picker.open() }
-    function openSource(url) { preview.open(url) }
+    function importSources(urls) {
+        if (preview.exporting)
+            return
+        preview.importUrls(urls)
+        sideTabs.currentIndex = 1
+    }
     onClosing: function(close) {
         if (!allowClose && (preview.dirty||preview.exporting)) {
             close.accepted=false;pendingClosing=true
@@ -72,10 +77,10 @@ ApplicationWindow {
     Action { id:redoAction;text:"Redo";shortcut:"Ctrl+Shift+Z";enabled:preview.canRedo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.redo() }
     Action { id:exportAction;text:"Export video…";shortcut:"Ctrl+E";enabled:preview.hasClips&&!preview.exporting&&!preview.importing&&root.transportKeysEnabled;onTriggered:exportOptions.open() }
     menuBar: MenuBar {
-        Menu {title:"File";MenuItem{text:"Import media…";onTriggered:root.choose()} MenuItem{action:exportAction}}
+        Menu {title:"File";MenuItem{text:"Import sources…";enabled:!preview.exporting;onTriggered:root.choose()} MenuItem{action:exportAction}}
         Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction} MenuSeparator{} MenuItem{action:unlinkAudioAction}}
     }
-    Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled;onActivated: root.choose() }
+    Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled&&!preview.exporting;onActivated: root.choose() }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
     Shortcut { sequence: "Left"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position-5) }
     Shortcut { sequence: "Right"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position+5) }
@@ -84,15 +89,15 @@ ApplicationWindow {
     Shortcut { sequence: "End"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.duration) }
     FileDialog {
         id: picker
-        title: "Import media"
-        fileMode: FileDialog.OpenFile
+        title: "Import sources"
+        fileMode: FileDialog.OpenFiles
         nameFilters: ["Media files (*.mp4 *.mkv *.mov *.avi *.webm *.wav *.mp3 *.flac *.m4a *.ogg)", "All files (*)"]
-        onAccepted: root.openSource(selectedFile)
+        onAccepted: root.importSources(selectedFiles)
     }
     Dialog {
-        id:discardDialog;objectName:"discardChangesDialog";anchors.centerIn:parent;modal:true;title:preview.dirty?"Discard timeline changes?":"Stop export?"
+        id:discardDialog;objectName:"discardChangesDialog";anchors.centerIn:parent;modal:true;title:preview.dirty?"Discard project changes?":"Stop export?"
         width:Math.min(440,root.width-40)
-        Label {wrapMode:Text.Wrap;text:(preview.dirty?"Timeline changes cannot be saved as a project yet. Discard these changes?":"")+(root.pendingClosing&&preview.exporting?" Closing will cancel the active export.":"")}
+        Label {wrapMode:Text.Wrap;text:(preview.dirty?"Discard changes to the sources and timeline?":"")+(root.pendingClosing&&preview.exporting?" Closing will cancel the active export.":"")}
         footer:DialogButtonBox {standardButtons:DialogButtonBox.Discard|DialogButtonBox.Cancel
             onDiscarded:{discardDialog.close();let action=root.pendingAction;root.pendingAction=null;if(action)action()}
             onRejected:{discardDialog.close();root.pendingAction=null}
@@ -116,8 +121,16 @@ ApplicationWindow {
         onAccepted:preview.exportTo(selectedFile,root.exportSelected)
     }
     DropArea {
+        objectName: "fileImportDropArea"
         anchors.fill: parent
-        onDropped: function(drop) { if (drop.hasUrls && drop.urls.length) { root.openSource(drop.urls[0]); drop.acceptProposedAction() } }
+        enabled: !preview.exporting
+        onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
+        onDropped: function(drop) {
+            if (drop.hasUrls && drop.urls.length) {
+                root.importSources(drop.urls)
+                drop.acceptProposedAction()
+            }
+        }
     }
     ColumnLayout {
         anchors.fill: parent
@@ -129,7 +142,7 @@ ApplicationWindow {
             Label { text: "Splicelet"; font.pixelSize: 23; font.bold: true; color: root.ink }
             Label { text: "C++ PROTOTYPE"; font.pixelSize: 11; color: root.mutedInk }
             Item { Layout.fillWidth: true }
-            ActionButton { text: "Import media"; onClicked: root.choose() }
+            ActionButton { text: "Import sources"; enabled: !preview.exporting; onClicked: root.choose() }
             ActionButton { text: root.dark ? "Light" : "Dark"; onClicked: root.dark = !root.dark }
         }
         RowLayout {
@@ -146,34 +159,18 @@ ApplicationWindow {
                         objectName: "sidePanelTabs"
                         Layout.fillWidth: true
                         SideTab { text: "Properties" }
-                        SideTab { text: "Sources" }
+                        SideTab { objectName: "sourcesTab"; text: "Sources" }
                     }
                     StackLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         currentIndex: sideTabs.currentIndex
                         ClipProperties { id: properties; preview: root.preview; theme: root.uiTheme }
-                        ScrollView {
-                            id: sourceScroll
-                            Layout.margins: 10
-                            clip: true; contentWidth: availableWidth; contentHeight: sourceColumn.height
-                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                            ColumnLayout {
-                                id: sourceColumn
-                                width: sourceScroll.availableWidth
-                                height: implicitHeight
-                                spacing: 14
-                                Label { text: preview.sourceNames.length ? preview.sourceNames.join("\n") : "No source"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.ink }
-                                Label { text: preview.loaded ? (preview.hasVideo ? "Video" : "Audio only") + (preview.hasAudio && preview.hasVideo ? " + audio" : "") : "Drop a local file here"; color: root.mutedInk }
-                                Label { text: preview.formatTime(preview.duration); font.family: "Consolas"; color: root.mutedInk }
-                                Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
-                                Label { text: "Media details"; font.bold: true; color: root.ink }
-                                Label { text: preview.mediaDetails; lineHeight: 1.4; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                                Label { text: preview.audioStatus; wrapMode: Text.Wrap; Layout.fillWidth: true; color: root.mutedInk }
-                                Label { text: "Original files stay unchanged."; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                                Item { Layout.preferredHeight: 20 }
-                                Label { text: "Drag a clip onto another to crossfade.\nC: split · Delete: remove selection\nProjects cannot be saved yet."; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.mutedInk; font.pixelSize: 12 }
-                            }
+                        Sources {
+                            preview: root.preview
+                            theme: root.uiTheme
+                            dragLayer: root.contentItem
+                            onImportRequested: root.choose()
                         }
                     }
                 }

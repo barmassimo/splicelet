@@ -22,6 +22,8 @@
 - Full/selection-window MP4 export using the reference FFmpeg pipeline, frozen
   snapshots, cancellation, source protection and destination-race safeguards.
 - Differential montage, PCM and decoded-export checks against Python.
+- Sources library with ordered batch import, repeatable placement via drag or
+  append, independent row ordering, and undoable removal of unused sources.
 
 ### Fixed
 

@@ -146,23 +146,82 @@ bool Model::unlink() {
     state_ = std::move(candidate);
     return true;
 }
-void Model::append(std::vector<Time> grid) {
+size_t Model::addSource(std::vector<Time> grid) {
+    const auto source = grids_.size();
+    grids_.reserve(source + 1);
+    sourceOrder_.push_back(source);
+    grids_.push_back(std::move(grid));
+    return source;
+}
+bool Model::reorderSource(size_t source, size_t target) {
+    const auto from = std::ranges::find(sourceOrder_,source);
+    const auto to = std::ranges::find(sourceOrder_,target);
+    if (from == sourceOrder_.end() || to == sourceOrder_.end() || from == to) return false;
+    if (from < to) std::rotate(from,from+1,to+1);
+    else std::rotate(to,from,from+1);
+    return true;
+}
+bool Model::removeSource(size_t source) {
+    const auto entry = std::ranges::find(sourceOrder_,source);
+    if (entry == sourceOrder_.end()) return false;
+    const auto uses = [source](const auto& self, const Clip& clip) -> bool {
+        if (clip.children.empty()) return clip.source == source;
+        return std::ranges::any_of(clip.children,[&](const Clip& child) { return self(self,child); });
+    };
+    for (auto lane : {Lane::Video,Lane::Audio}) {
+        if (lane == Lane::Audio && state_.linked()) break;
+        if (std::ranges::any_of(state_.forLane(lane),[&](const Clip& clip) { return uses(uses,clip); }))
+            return false;
+    }
+    undo_.emplace_back(SourceRemoval{source,size_t(entry-sourceOrder_.begin())});
+    redo_.clear();
+    sourceOrder_.erase(entry);
+    return true;
+}
+bool Model::place(size_t source, std::optional<double> position, Lane lane) {
+    if (std::ranges::find(sourceOrder_,source) == sourceOrder_.end()) return false;
+    Time start = state_.extent;
+    if (position) {
+        if (!std::isfinite(*position) || *position < 0 || *position > 1e9) return false;
+        start = Time(int64_t(std::nearbyint(*position * 1e6)),1000000);
+        double closest = 1e-7;
+        const auto useExactEdge = [&](Time edge) {
+            const double distance = std::abs(*position-edge.seconds());
+            if (distance < closest) {
+                start = edge;
+                closest = distance;
+            }
+        };
+        useExactEdge(state_.extent);
+        for (auto side : {Lane::Video,Lane::Audio}) {
+            if (side == Lane::Audio && state_.linked()) break;
+            for (const auto& clip : state_.forLane(side)) {
+                useExactEdge(clip.start);
+                useExactEdge(end(clip));
+            }
+        }
+    }
     State candidate = state_;
-    const Time finish = candidate.extent + grid.back();
-    const Range range{0,grid.size()-1};
-    candidate.clips.push_back({candidate.nextId++, candidate.extent, range, {}, {}, grids_.size()});
-    if (candidate.audioClips)
-        candidate.audioClips->push_back({candidate.nextId++, candidate.extent, range, {}, {}, grids_.size()});
-    candidate.extent = finish;
-    const auto id = candidate.forLane(candidate.active).back().id;
+    candidate.active = lane;
     candidate.anchor.reset();
     candidate.audioAnchor.reset();
-    candidate.anchorFor(candidate.active) = id;
-    candidate.selected = {id};
-    grids_.reserve(grids_.size() + 1);
+    const Range range{0,grids_[source].size()-1};
+    for (auto side : {Lane::Video,Lane::Audio}) {
+        if (side == Lane::Audio && candidate.linked()) break;
+        auto& clips = candidate.forLane(side);
+        const auto at = std::ranges::lower_bound(clips,start,std::less<>{},&Clip::start);
+        const auto id = candidate.nextId++;
+        clips.insert(at,{id,start,range,{},{},source});
+        if (!valid(clips)) return false;
+        if (candidate.linked() || side == lane) {
+            candidate.anchorFor(side) = id;
+            candidate.selected = {id};
+        }
+    }
+    candidate.extent = std::max(candidate.extent,start+sourceDuration(source));
     remember();
-    grids_.push_back(std::move(grid));
     state_ = std::move(candidate);
+    return true;
 }
 bool Model::move(size_t index, double position, Lane lane) {
     const auto& clips = state_.forLane(lane);
@@ -562,23 +621,32 @@ void Model::restore(State state) {
     }
     state_ = std::move(state);
 }
-bool Model::undo() {
-    if (undo_.empty()) return false;
-    redo_.push_back(state_);
-    restore(std::move(undo_.back()));
-    undo_.pop_back();
+std::optional<size_t> Model::historySource(bool redo) const {
+    const auto& history = redo ? redo_ : undo_;
+    if (!history.empty())
+        if (const auto* removal = std::get_if<SourceRemoval>(&history.back())) return removal->source;
+    return std::nullopt;
+}
+bool Model::restoreHistory(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool redo) {
+    if (from.empty()) return false;
+    if (const auto* removal = std::get_if<SourceRemoval>(&from.back())) {
+        if (!redo) sourceOrder_.reserve(sourceOrder_.size()+1);
+        to.emplace_back(*removal);
+        if (redo) std::erase(sourceOrder_,removal->source);
+        else sourceOrder_.insert(sourceOrder_.begin()+std::min(removal->row,sourceOrder_.size()),removal->source);
+    } else {
+        to.emplace_back(state_);
+        restore(std::move(std::get<State>(from.back())));
+    }
+    from.pop_back();
     return true;
 }
-bool Model::redo() {
-    if (redo_.empty()) return false;
-    undo_.push_back(state_);
-    restore(std::move(redo_.back()));
-    redo_.pop_back();
-    return true;
-}
+bool Model::undo() { return restoreHistory(undo_,redo_,false); }
+bool Model::redo() { return restoreHistory(redo_,undo_,true); }
 bool Model::dirty() const {
     return state_.clips != initial_.clips || state_.audioClips != initial_.audioClips
-        || !(state_.extent == initial_.extent);
+        || !(state_.extent == initial_.extent)
+        || sourceOrder_.size() != 1 || sourceOrder_.front() != 0;
 }
 double Model::snap(double position) const {
     position=std::clamp(position,0.,state_.extent.seconds());

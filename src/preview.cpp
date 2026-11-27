@@ -42,10 +42,10 @@ void Preview::close() {
     importThread_.join(); videoThread_.join(); audioThread_.join();
 }
 bool Preview::hasVideo() const {
-    return std::ranges::any_of(sources_,[](const auto& source) { return source->video; });
+    return timeline_ && std::ranges::any_of(timeline_->sourceOrder(),[&](size_t id) { return sources_[id]->video; });
 }
 bool Preview::hasAudio() const {
-    return std::ranges::any_of(sources_,[](const auto& source) { return source->audio; });
+    return timeline_ && std::ranges::any_of(timeline_->sourceOrder(),[&](size_t id) { return sources_[id]->audio; });
 }
 double Preview::displayAspect() const {
     if (fittedFrames_) {
@@ -56,20 +56,23 @@ double Preview::displayAspect() const {
     double aspect = double(source_->width) * source_->aspect.num / source_->aspect.den / source_->height;
     return source_->rotation % 180 ? 1. / aspect : aspect;
 }
-QString Preview::sourceName() const { return source_ ? QFileInfo(QString::fromStdString(source_->path)).fileName() : "No source"; }
-QStringList Preview::sourceNames() const {
-    QStringList result;
-    for (const auto& source : sources_)
-        result << QFileInfo(QString::fromStdString(source->path)).fileName();
-    return result;
+const std::shared_ptr<const media::Index>& Preview::primarySource() const {
+    return sources_[*std::ranges::min_element(timeline_->sourceOrder())];
 }
-QString Preview::mediaDetails() const {
-    if (!source_) return "Drop a local video or audio file into the workspace.";
-    QStringList lines;
-    if (source_->video) lines << QString("%1 × %2").arg(source_->width).arg(source_->height)
-        << QString("%1 video frames").arg(source_->pts.size());
-    if (source_->audio) lines << QString("%1 Hz source audio").arg(source_->audioRate);
-    return lines.join('\n');
+QString Preview::sourceName() const {
+    return loaded() ? QFileInfo(QString::fromStdString(primarySource()->path)).fileName() : "No source";
+}
+QVariantList Preview::importedSources() const {
+    QVariantList result;
+    if (!timeline_) return result;
+    for (size_t id : timeline_->sourceOrder()) {
+        const auto& source = *sources_[id];
+        const QFileInfo file(QString::fromStdString(source.path));
+        result.append(QVariantMap{{"index",int(id)},{"name",file.fileName()},{"path",file.filePath()},
+            {"detail",source.video ? QString("%1 × %2").arg(source.width).arg(source.height) : QString("Audio")},
+            {"durationText",formatTime(timeline_->sourceDuration(id).seconds())}});
+    }
+    return result;
 }
 QString Preview::formatTime(double seconds) const {
     const qint64 ms = qRound64(std::max(0.,seconds) * 1000);
@@ -82,26 +85,61 @@ void Preview::setVolume(double value) {
     if (sink_) sink_->setVolume(static_cast<float>(volume_));
     Q_EMIT changed();
 }
-void Preview::open(const QUrl& url) {
-    if (closed_) return;
-    if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) {
-        status_ = "Choose an existing local media file."; Q_EMIT changed(); return;
-    }
-    const auto path = QFileInfo(url.toLocalFile()).canonicalFilePath();
-    for (const auto& source : sources_) {
-        if (QString::fromStdString(source->path).compare(path,Qt::CaseInsensitive) == 0) {
-            status_ = "Source is already imported."; Q_EMIT changed(); return;
+std::optional<Preview::SourceIdentity> Preview::sourceIdentity(const QString& path) {
+    const std::filesystem::path file(path.toStdWString());
+    std::error_code error;
+    const auto size = std::filesystem::file_size(file,error);
+    if (error) return std::nullopt;
+    const auto modified = std::filesystem::last_write_time(file,error);
+    if (error) return std::nullopt;
+    return SourceIdentity{size,modified};
+}
+bool Preview::hasSourcePath(const QString& path) const {
+    return timeline_ && std::ranges::any_of(timeline_->sourceOrder(),[&](size_t id) {
+        return QString::fromStdString(sources_[id]->path).compare(path,Qt::CaseInsensitive) == 0;
+    });
+}
+void Preview::open(const QUrl& url) { importUrls({url}); }
+void Preview::importUrls(const QList<QUrl>& urls) {
+    if (closed_ || exporting_ || urls.isEmpty()) return;
+    for (const auto& url : urls) {
+        const QFileInfo file(url.toLocalFile());
+        const auto path = url.isLocalFile() && file.isFile() ? file.canonicalFilePath() : QString{};
+        if (path.isEmpty()) {
+            importErrors_.append("Choose an existing local media file: " + url.toDisplayString(QUrl::PreferLocalFile));
+            continue;
         }
+        if (path.compare(importPath_,Qt::CaseInsensitive) == 0 || hasSourcePath(path) ||
+            std::ranges::any_of(importQueue_,[&](const QString& queued) { return queued.compare(path,Qt::CaseInsensitive) == 0; }))
+            continue;
+        importQueue_.push_back(path);
     }
-    if (source_) request(position_, false);
+    if (!importing_) finishImport("Source is already imported.");
+}
+bool Preview::startNextImport() {
+    if (importQueue_.empty()) return false;
+    importPath_ = std::move(importQueue_.front());
+    importQueue_.pop_front();
     const auto generation = ++importGeneration_;
-    importing_ = true; progress_ = 0; status_ = "Indexing source...";
-    { std::lock_guard lock(mutex_); importJob_ = {{generation, path.toStdString()}}; }
-    condition_.notify_all(); Q_EMIT changed();
+    importing_ = true; progress_ = 0;
+    status_ = "Indexing: " + QFileInfo(importPath_).fileName();
+    { std::lock_guard lock(mutex_); importJob_ = {{generation, importPath_.toStdString()}}; }
+    condition_.notify_all();
+    return true;
+}
+void Preview::finishImport(const QString& message) {
+    if (!startNextImport()) {
+        importing_ = false; importPath_.clear();
+        status_ = importErrors_.isEmpty() ? message : importErrors_.join(" | ");
+        importErrors_.clear();
+    }
+    Q_EMIT changed();
 }
 void Preview::cancelImport() {
+    if (!importing_) return;
     ++importGeneration_;
     { std::lock_guard lock(mutex_); importJob_.reset(); }
+    importQueue_.clear(); importPath_.clear(); importErrors_.clear();
     importing_ = false; progress_ = 0;
     status_ = "Import cancelled."; condition_.notify_all(); Q_EMIT changed();
 }
@@ -115,6 +153,9 @@ void Preview::runImport(std::stop_token stop) {
         auto stale = [&] { return stop.stop_requested() || job.first != importGeneration_.load(); };
         QElapsedTimer elapsed; elapsed.start();
         try {
+            const auto path = QString::fromStdString(job.second);
+            const auto identity = sourceIdentity(path);
+            if (!identity) throw std::runtime_error("The source file is unavailable.");
             auto index = std::make_shared<media::Index>(media::inspect(job.second, stale, [this,id=job.first](double progress) {
                 QMetaObject::invokeMethod(this, [this,id,progress] {
                     if (id != importGeneration_ || closed_) return;
@@ -124,33 +165,44 @@ void Preview::runImport(std::stop_token stop) {
             if (stale()) continue;
             auto timeline=std::make_shared<edit::Model>(*index,stale);
             if (stale()) continue;
+            if (sourceIdentity(path) != identity) throw std::runtime_error("The source file changed during indexing.");
             const auto ms = elapsed.elapsed();
-            QMetaObject::invokeMethod(this, [this,id=job.first,index,timeline,ms] {
+            QMetaObject::invokeMethod(this, [this,id=job.first,index,timeline,identity=*identity,ms] {
                 if (id != importGeneration_ || closed_) return;
+                const auto name = QFileInfo(importPath_).fileName();
                 try {
                     sources_.reserve(sources_.size() + 1);
+                    sourceIdentities_.reserve(sourceIdentities_.size() + 1);
                     const bool first = !timeline_;
+                    const bool firstInCatalog = !loaded();
+                    const bool hadAudio = hasAudio();
+                    auto sourceId = size_t{0};
                     if (first) {
                         timeline_ = timeline;
                         source_ = index;
                     } else {
-                        timeline_->append(timeline->takeGrid());
+                        sourceId = timeline_->addSource(timeline->takeGrid());
                     }
                     sources_.push_back(index);
-                    importMs_ = double(ms); importing_ = false; progress_ = 1;
-                    setupSink(); request(first ? 0. : position_, false); status_ = "Ready";
+                    sourceIdentities_.push_back(identity);
+                    if (!first && firstInCatalog)
+                        timeline_->place(sourceId,std::nullopt,index->video ? edit::Lane::Video : edit::Lane::Audio);
+                    importMs_ = double(ms); progress_ = 1;
+                    if (first || !sink_ || hadAudio != hasAudio()) setupSink();
+                    request(position_,playing_);
                 } catch (const std::exception& error) {
-                    importing_ = false;
-                    status_ = "Import failed: " + QString::fromUtf8(error.what());
+                    importErrors_.append("Import failed for " + name + ": " + QString::fromUtf8(error.what()));
                 }
+                Q_EMIT sourcesChanged();
                 Q_EMIT editChanged();
-                Q_EMIT changed();
+                finishImport("Added to Sources: " + name);
             }, Qt::QueuedConnection);
         } catch (const std::exception& error) {
             if (stale()) continue;
             QMetaObject::invokeMethod(this, [this,id=job.first,message=QString::fromUtf8(error.what())] {
                 if (id != importGeneration_ || closed_) return;
-                importing_ = false; status_ = "Import failed: " + message; Q_EMIT changed();
+                importErrors_.append("Import failed for " + QFileInfo(importPath_).fileName() + ": " + message);
+                finishImport({});
             }, Qt::QueuedConnection);
         }
     }
@@ -391,22 +443,89 @@ void Preview::removeGap(int index,int lane) {
         }
     }
 }
-void Preview::undo() {if(timeline_&&!importing_)edited(timeline_->undo());}
-void Preview::redo() {if(timeline_&&!importing_)edited(timeline_->redo());}
+void Preview::insertSource(int source, double position, int lane) {
+    placeSource(source,position,track(lane));
+}
+void Preview::appendSource(int source) {
+    if (source < 0 || size_t(source) >= sources_.size()) return;
+    placeSource(source,std::nullopt,sources_[source]->video ? edit::Lane::Video : edit::Lane::Audio);
+}
+void Preview::placeSource(int source, std::optional<double> position, edit::Lane lane) {
+    if (!timeline_ || importing_ || exporting_ || source < 0) return;
+    try {
+        if (timeline_->place(size_t(source),position,lane)) {
+            edited(true);
+            return;
+        }
+        status_ = "Cannot place source here. Both lanes need free space or a valid partial overlap.";
+    } catch (const std::exception& error) {
+        status_ = QString::fromUtf8(error.what());
+    }
+    Q_EMIT changed();
+}
+void Preview::moveSource(int source, int target) {
+    if (busy() || exporting_ || !timeline_ || source < 0 || target < 0) return;
+    if (!timeline_->reorderSource(size_t(source),size_t(target))) return;
+    Q_EMIT sourcesChanged();
+    Q_EMIT editChanged();
+}
+void Preview::removeSource(int source) {
+    if (busy() || exporting_ || !timeline_ || source < 0) return;
+    const bool hadAudio = hasAudio();
+    if (timeline_->removeSource(size_t(source))) {
+        if (hadAudio != hasAudio()) setupSink();
+        edited(true);
+        Q_EMIT sourcesChanged();
+        status_ = "Source removed from the project.";
+    } else {
+        status_ = "Remove all timeline clips and trim reserves that use this source first.";
+    }
+    Q_EMIT changed();
+}
+void Preview::applyHistory(bool redo) {
+    if (!timeline_ || importing_) return;
+    const auto source = timeline_->historySource(redo);
+    if (source && exporting_) return;
+    if (source && !redo) {
+        const auto path = QString::fromStdString(sources_[*source]->path);
+        const auto identity = sourceIdentity(path);
+        if (identity != sourceIdentities_[*source] || hasSourcePath(path)) {
+            const auto reason = !identity ? "The source is unavailable."
+                : *identity != sourceIdentities_[*source] ? "The file has changed since import."
+                : "Remove the newer import of this file first.";
+            status_ = "Cannot restore " + QFileInfo(path).fileName() + ": " + reason;
+            Q_EMIT changed();
+            return;
+        }
+    }
+    const bool hadAudio = hasAudio();
+    if (!(redo ? timeline_->redo() : timeline_->undo())) return;
+    if (source && hadAudio != hasAudio()) setupSink();
+    edited(true);
+    if (source) {
+        Q_EMIT sourcesChanged();
+        status_ = redo ? "Source removed from the project." : "Source restored to the project.";
+        Q_EMIT changed();
+    }
+}
+void Preview::undo() { applyHistory(false); }
+void Preview::redo() { applyHistory(true); }
 void Preview::cancelExport() {std::lock_guard lock(finalizeLock_);exportCancelled_=true;}
 QUrl Preview::suggestedExportUrl() const {
-    if(!source_)return {};
-    QFileInfo file(QString::fromStdString(source_->path));
+    if (!loaded()) return {};
+    QFileInfo file(QString::fromStdString(primarySource()->path));
     return QUrl::fromLocalFile(file.dir().filePath(file.completeBaseName()+"_exported.mp4"));
 }
 void Preview::exportTo(const QUrl& destination,bool selected) {
-    if(exporting_||!hasClips()||!destination.isLocalFile())return;
+    if(exporting_||importing_||!hasClips()||!destination.isLocalFile())return;
     try {
         double start=0,end=duration();
         if(selected){auto window=timeline_->selectionWindow();if(!window)throw std::runtime_error("Select clips to export.");start=window->first;end=window->second;}
-        auto path=exporting::validateDestination(QString::fromStdString(source_->path),destination.toLocalFile());
-        exporting::Spec spec{source_,timeline_->parts(),duration(),start,end,sources_};
+        const auto& primary = primarySource();
+        auto path=exporting::validateDestination(QString::fromStdString(primary->path),destination.toLocalFile());
+        exporting::Spec spec{primary,timeline_->parts(),duration(),start,end,sources_};
         if (!lanesLinked()) spec.audioParts = timeline_->parts(edit::Lane::Audio);
+        spec.activeSources = timeline_->sourceOrder();
         if(exportThread_.joinable())exportThread_.join();
         exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatus_="Preparing export...";Q_EMIT exportChanged();
         auto executable=qEnvironmentVariable("SPLICELET_FFMPEG");
@@ -462,7 +581,7 @@ void Preview::tick() {
             if (!frames_.empty()) {
                 auto frame = std::move(frames_.front()); frames_.pop_front();
                 lock.unlock(); condition_.notify_all(); show(std::move(frame)); buffering_ = false;
-                if (!importing_) status_ = "Ready";
+                if (!importing_ && status_ == "Seeking...") status_ = "Ready";
                 Q_EMIT changed();
             } else if (videoEof_) { buffering_ = false; }
             return;

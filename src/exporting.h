@@ -11,6 +11,7 @@ struct Spec {
     double duration=0,start=0,end=0;
     montage::Sources sources;
     std::optional<std::vector<edit::Part>> audioParts;
+    std::optional<std::vector<size_t>> activeSources;
     const std::vector<edit::Part>& partsFor(edit::Lane lane) const {
         return audioParts && lane == edit::Lane::Audio ? *audioParts : parts;
     }

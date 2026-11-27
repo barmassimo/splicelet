@@ -34,6 +34,8 @@
 - Derive the application version from the reference version source. Never
   bump it without an explicit release request. Keep prototype build
   identity separate.
+- Keep the [migration roadmap](docs/ROADMAP.md) up to date in the same task
+  when reference features are implemented, verified, or reprioritized.
 
 ## Development and verification
 

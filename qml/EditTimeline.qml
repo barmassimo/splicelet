@@ -89,6 +89,36 @@ Item {
         function onEditChanged() { root.clearTrim(); root.moveIndex = -1 }
     }
 
+    DropArea {
+        id: sourceDrop
+        anchors.fill: parent
+        z: 10
+        enabled: !root.preview.importing && !root.preview.exporting
+        keys: ["splicelet-source"]
+        function positionAt(x, bypassSnap) {
+            const secondsPerPixel = root.preview.duration / Math.max(1, width)
+            const position = Math.max(0, x * secondsPerPixel)
+            return bypassSnap ? position : root.snappedTrimPosition(position, secondsPerPixel, false)
+        }
+        onDropped: function(drop) {
+            if (!drop.source)
+                return
+            root.preview.insertSource(drop.source.sourceIndex,
+                                      positionAt(drop.x, drop.source.bypassSnap),
+                                      drop.y >= 52 ? 1 : 0)
+            drop.accept()
+        }
+        Rectangle {
+            visible: sourceDrop.containsDrag && sourceDrop.drag.source !== null
+            x: visible ? Math.min(parent.width - width, sourceDrop.positionAt(sourceDrop.drag.x,
+                sourceDrop.drag.source.bypassSnap) * root.width / Math.max(.001, root.preview.duration)) : 0
+            y: 21
+            width: 2
+            height: Math.max(0, parent.height - y)
+            color: root.theme.accent
+        }
+    }
+
     Repeater {
         model: 9
         Label {required property int index;x: index*(root.width-60)/8;text:root.preview.duration<60?(root.preview.duration*index/8).toFixed(2)+"s":root.preview.formatTime(root.preview.duration*index/8).slice(root.preview.duration>=3600?0:3,8);color:root.theme.muted;font.pixelSize:10;font.family:"Consolas"}

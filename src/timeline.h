@@ -2,6 +2,7 @@
 #include "media.h"
 #include <optional>
 #include <set>
+#include <variant>
 
 namespace edit {
 struct Time {
@@ -80,7 +81,13 @@ public:
     const State& state() const { return state_; }
     const std::vector<Time>& edges(const Clip& c) const { return grids_.at(c.source); }
     std::vector<Time> takeGrid() { return std::move(grids_.front()); }
-    void append(std::vector<Time> grid);
+    size_t addSource(std::vector<Time> grid);
+    const std::vector<size_t>& sourceOrder() const { return sourceOrder_; }
+    Time sourceDuration(size_t source) const { return grids_.at(source).back(); }
+    bool reorderSource(size_t source, size_t target);
+    bool removeSource(size_t source);
+    std::optional<size_t> historySource(bool redo) const;
+    bool place(size_t source, std::optional<double> position, Lane lane);
     bool unlink();
     bool move(size_t index, double position, Lane lane = Lane::Video);
     Time length(const Clip& c) const;
@@ -115,9 +122,13 @@ private:
     void restore(State state);
     void remember();
     bool valid(const std::vector<Clip>& clips) const;
+    struct SourceRemoval { size_t source, row; };
+    using HistoryEntry = std::variant<State, SourceRemoval>;
+    bool restoreHistory(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool redo);
     std::vector<std::vector<Time>> grids_;
+    std::vector<size_t> sourceOrder_{0};
     State state_, initial_;
-    std::vector<State> undo_, redo_;
+    std::vector<HistoryEntry> undo_, redo_;
     double fps_=30;
 };
 }

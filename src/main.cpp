@@ -3,6 +3,8 @@
 #include <QCommandLineParser>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -12,6 +14,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -137,6 +140,7 @@ int main(int argc, char** argv) {
         parser.addOption({"unlink-smoke","Exercise Unlink audio and lane-specific editing in the real QML window."});
         parser.addOption({"join-smoke","Also join the overlapping clips and apply a fade in the real QML window."});
         parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
+        parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
@@ -170,10 +174,11 @@ int main(int argc, char** argv) {
                     auto finishSmoke=[&] {
                         save(folder+"/report.json",QJsonDocument(QJsonObject{{"passed",true},{"elapsedMs",double(total.elapsed())},
                             {"importMs",preview.importMs()},{"seekMs",preview.seekMs()},{"audioStatus",preview.audioStatus()},
-                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"unlinking",parser.isSet("unlink-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
+                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"unlinking",parser.isSet("unlink-smoke")},{"sources",parser.isSet("sources-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
                         smokeTimer.stop();preview.close();app.exit(0);
                     };
-                    if (preview.status().startsWith("Playback failed") || preview.status().startsWith("Import failed"))
+                    if (preview.status().startsWith("Playback failed") ||
+                        (phase != 60 && preview.status().startsWith("Import failed")))
                         throw std::runtime_error(preview.status().toStdString());
                     if (phase==0 && preview.loaded() && !preview.busy()) {
                         window->grabWindow().save(folder+"/loaded.png");
@@ -209,7 +214,32 @@ int main(int argc, char** argv) {
                         if (!preview.loaded()) throw std::runtime_error("Cancelled import discarded the source.");
                         preview.open(QUrl::fromLocalFile(folder+"/does-not-exist.mkv"));
                         if (!preview.loaded()) throw std::runtime_error("Failed import discarded the source.");
-                        if (parser.isSet("crossfade-smoke") || parser.isSet("join-smoke")) {
+                        if (parser.isSet("sources-smoke")) {
+                            if (files.size()!=3) throw std::runtime_error("Sources smoke requires three files.");
+                            window->resize(1120,790);
+                            previous = preview.duration();
+                            const auto second = QUrl::fromLocalFile(QFileInfo(files[1]).absoluteFilePath());
+                            const auto third = QUrl::fromLocalFile(QDir(folder).absoluteFilePath("restore-fixture.mkv"));
+                            const auto invalid = QUrl::fromLocalFile(QDir(folder).absoluteFilePath("invalid-media.mkv"));
+                            if (!QFile::copy(files[2],third.toLocalFile()))
+                                throw std::runtime_error("Cannot prepare the source restore fixture.");
+                            save(invalid.toLocalFile(),"Invalid media for the Sources smoke.");
+                            preview.importUrls({second,third});
+                            preview.cancelImport();
+                            if (preview.importing() || preview.clips().size()!=1)
+                                throw std::runtime_error("Cancelling a batch did not preserve the timeline.");
+                            auto* timeline = findVisual(window->contentItem(),"editTimeline");
+                            if (!timeline) throw std::runtime_error("Timeline is missing.");
+                            QMimeData mediaFiles;
+                            mediaFiles.setUrls({second,invalid,third,second});
+                            const auto point = timeline->mapToScene({timeline->width()/2,25}).toPoint();
+                            QDragEnterEvent enter(point,Qt::CopyAction,&mediaFiles,Qt::LeftButton,Qt::NoModifier);
+                            QCoreApplication::sendEvent(window,&enter);
+                            QDropEvent drop(point,Qt::CopyAction,&mediaFiles,Qt::LeftButton,Qt::NoModifier);
+                            QCoreApplication::sendEvent(window,&drop);
+                            if (!drop.isAccepted()) throw std::runtime_error("Timeline did not accept the external file drop.");
+                            phase = 60;
+                        } else if (parser.isSet("crossfade-smoke") || parser.isSet("join-smoke")) {
                             if (files.size()!=2) throw std::runtime_error("Crossfade and join smoke require two files.");
                             previous = preview.duration();
                             preview.open(QUrl::fromLocalFile(QFileInfo(files[1]).absoluteFilePath()));
@@ -227,9 +257,82 @@ int main(int argc, char** argv) {
                             if(preview.duration()>30)throw std::runtime_error("Edit smoke requires a source at most 30 seconds long.");
                             previous=preview.duration();preview.seek(previous*.2);phase=10;
                         }else finishSmoke();
+                    } else if (phase>=60 && phase<=67 && !preview.busy()) {
+                        auto point = [&](const QString& name, double x = .35, double y = .5) {
+                            auto* item = findVisual(window->contentItem(),name);
+                            if (!item || !item->isVisible()) throw std::runtime_error("Missing source control: "+name.toStdString());
+                            return item->mapToScene({item->width()*x,item->height()*y}).toPoint();
+                        };
+                        auto drag = [&](QPoint from,QPoint to) {
+                            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+                            QTest::mouseMove(window,to);
+                            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
+                        };
+                        auto click = [&](const QString& name) { QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point(name)); };
+                        const auto catalog = preview.importedSources();
+                        if (phase==60) {
+                            if (catalog.size()!=3 || catalog[1].toMap().value("name").toString()!=QFileInfo(files[1]).fileName() ||
+                                preview.clips().size()!=1 || preview.duration()!=previous ||
+                                !preview.status().contains("Import failed for invalid-media.mkv"))
+                                throw std::runtime_error("File drop did not add the unique sources in order and report the unreadable file.");
+                            window->grabWindow().save(folder+"/sources.png");
+                            click("removeSource0");
+                            if (preview.importedSources().size()!=3)
+                                throw std::runtime_error("Removing a used source succeeded.");
+                            drag(point("sourceEntry2"),point("sourceEntry0"));
+                            ++phase;
+                        } else if (phase==61) {
+                            if (catalog.front().toMap().value("index").toInt()!=2 || preview.duration()!=previous)
+                                throw std::runtime_error("Source row drag did not reorder just the catalog.");
+                            preview.unlinkAudio();
+                            ++phase;
+                        } else if (phase==62) {
+                            if (preview.lanesLinked()) throw std::runtime_error("Sources smoke needs independent lanes.");
+                            drag(point("sourceEntry1"),point("editTimeline",.92,.92));
+                            ++phase;
+                        } else if (phase==63) {
+                            if (preview.clips().size()!=2 || preview.audioClips().size()!=2 ||
+                                preview.activeLane()!=1 || preview.clips()[1].toMap().value("start").toDouble()>=previous)
+                                throw std::runtime_error("Source drag did not place a partial overlap on both lanes.");
+                            click("appendSource1");
+                            ++phase;
+                        } else if (phase==64) {
+                            if (preview.clips().size()!=3 || preview.audioClips().size()!=3)
+                                throw std::runtime_error("Append did not place a second instance on both lanes.");
+                            preview.undo();
+                            if (preview.clips().size()!=2 || preview.audioClips().size()!=2)
+                                throw std::runtime_error("Placement did not undo in one step.");
+                            ++phase;
+                        } else if (phase==65) {
+                            click("removeSource2");
+                            ++phase;
+                        } else if (phase==66) {
+                            if (catalog.size()!=2) throw std::runtime_error("Unused source was not removed.");
+                            const auto path = folder+"/restore-fixture.mkv";
+                            if (!QFile::rename(path,path+".held")) throw std::runtime_error("Cannot move the restore fixture.");
+                            preview.undo();
+                            const bool rejected = preview.importedSources().size()==2 && preview.status().startsWith("Cannot restore");
+                            if (!QFile::rename(path+".held",path)) throw std::runtime_error("Cannot replace the restore fixture.");
+                            preview.undo();
+                            if (!rejected || preview.importedSources().size()!=3)
+                                throw std::runtime_error("Source removal Undo did not support a missing-file retry.");
+                            preview.redo();
+                            if (preview.importedSources().size()!=2 || preview.clips().size()!=2)
+                                throw std::runtime_error("Redo did not remove just the source.");
+                            window->resize(760,560);
+                            ++phase;
+                        } else {
+                            window->grabWindow().save(folder+"/sources-compact.png");
+                            finishSmoke();
+                        }
                     } else if (phase==30&&!preview.busy()) {
-                        if (preview.clips().size()!=2 || preview.sourceNames().size()!=2)
-                            throw std::runtime_error("Second import did not append a clip.");
+                        if (preview.clips().size()!=1 || preview.importedSources().size()!=2)
+                            throw std::runtime_error("Second import did not stay in the Sources library.");
+                        preview.appendSource(1);
+                        phase = 29;
+                    } else if (phase==29&&!preview.busy()) {
+                        if (preview.clips().size()!=2)
+                            throw std::runtime_error("Placing the second source did not append a clip.");
                         auto* clip = findVisual(window->contentItem(),"clip_0_1");
                         auto* timeline = findVisual(window->contentItem(),"editTimeline");
                         if (!clip || !timeline) throw std::runtime_error("Second timeline clip is missing.");

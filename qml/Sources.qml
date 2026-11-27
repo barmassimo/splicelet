@@ -1,0 +1,167 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: panel
+    required property var preview
+    required property var theme
+    required property Item dragLayer
+    signal importRequested()
+    Layout.margins: 6
+    spacing: 6
+
+    RowLayout {
+        Layout.fillWidth: true
+        Label {
+            text: "Imported sources"
+            color: panel.theme.text
+            font.bold: true
+            Layout.fillWidth: true
+        }
+        Button {
+            text: "Import"
+            enabled: !panel.preview.exporting
+            onClicked: panel.importRequested()
+        }
+    }
+    Label {
+        visible: list.count === 0
+        text: "Drop local media here or choose Import."
+        color: panel.theme.muted
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+    }
+    ListView {
+        id: list
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        model: panel.preview.importedSources
+        clip: true
+        spacing: 6
+        ScrollBar.vertical: ScrollBar {
+            id: scrollbar
+            policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+
+        delegate: Rectangle {
+            id: row
+            required property var modelData
+            readonly property int sourceIndex: modelData.index
+            property bool bypassSnap: false
+            objectName: "sourceEntry" + sourceIndex
+            width: list.width - (scrollbar.visible ? scrollbar.width : 0)
+            height: 64
+            radius: 6
+            color: reorder.containsDrag ? panel.theme.selected : sourceMouse.containsMouse ? panel.theme.hover : panel.theme.clip
+
+            DropArea {
+                id: reorder
+                anchors.fill: parent
+                keys: ["splicelet-source"]
+                onDropped: function(drop) {
+                    if (!drop.source || drop.source.sourceIndex === row.sourceIndex)
+                        return
+                    Qt.callLater(panel.preview.moveSource, drop.source.sourceIndex, row.sourceIndex)
+                    drop.accept()
+                }
+            }
+            Column {
+                anchors.left: parent.left
+                anchors.right: buttons.left
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 8
+                anchors.rightMargin: 4
+                Label { width: parent.width; text: row.modelData.name; elide: Text.ElideMiddle; color: panel.theme.text; font.bold: true }
+                Label { text: row.modelData.detail; color: panel.theme.muted; font.pixelSize: 11 }
+                Label { text: row.modelData.durationText; color: panel.theme.muted; font.pixelSize: 11 }
+            }
+            MouseArea {
+                id: sourceMouse
+                anchors.fill: parent
+                enabled: !panel.preview.importing && !panel.preview.exporting
+                hoverEnabled: true
+                preventStealing: true
+                property bool dragging: false
+                property point pressPoint
+                onPressed: mouse => pressPoint = Qt.point(mouse.x, mouse.y)
+                onPositionChanged: function(mouse) {
+                    if (!pressed || (!dragging && Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) < 10))
+                        return
+                    row.bypassSnap = Boolean(mouse.modifiers & Qt.AltModifier)
+                    const point = mapToItem(panel.dragLayer, mouse.x, mouse.y)
+                    ghost.x = point.x - 12
+                    ghost.y = point.y - 12
+                    dragging = true
+                }
+                onReleased: function(mouse) {
+                    if (dragging) {
+                        row.bypassSnap = Boolean(mouse.modifiers & Qt.AltModifier)
+                        ghost.Drag.drop()
+                    }
+                    dragging = false
+                }
+                onCanceled: dragging = false
+                onDoubleClicked: panel.preview.appendSource(row.sourceIndex)
+                ToolTip.text: row.modelData.path
+                ToolTip.visible: containsMouse && !pressed
+                ToolTip.delay: 500
+            }
+            Column {
+                id: buttons
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.rightMargin: 4
+                spacing: 2
+                Button {
+                    objectName: "removeSource" + row.sourceIndex
+                    text: "×"
+                    width: 30; height: 27; padding: 2
+                    enabled: !panel.preview.busy && !panel.preview.exporting
+                    Accessible.name: "Remove source"
+                    ToolTip.text: "Remove source"
+                    ToolTip.visible: hovered
+                    onClicked: panel.preview.removeSource(row.sourceIndex)
+                }
+                Button {
+                    objectName: "appendSource" + row.sourceIndex
+                    text: "+"
+                    width: 30; height: 27; padding: 2
+                    enabled: sourceMouse.enabled
+                    Accessible.name: "Add source to end"
+                    ToolTip.text: "Add to end"
+                    ToolTip.visible: hovered
+                    onClicked: panel.preview.appendSource(row.sourceIndex)
+                }
+            }
+            Rectangle {
+                id: ghost
+                parent: panel.dragLayer
+                width: 180; height: 30; z: 100
+                radius: 4
+                color: panel.theme.selected
+                border.color: panel.theme.accent
+                visible: sourceMouse.dragging
+                Drag.active: sourceMouse.dragging
+                Drag.keys: ["splicelet-source"]
+                Drag.source: row
+                Drag.hotSpot.x: 12
+                Drag.hotSpot.y: 12
+                Label {
+                    anchors.fill: parent
+                    anchors.margins: 5
+                    text: row.modelData.name
+                    color: panel.theme.text
+                    elide: Text.ElideMiddle
+                }
+            }
+        }
+    }
+    Label {
+        visible: panel.preview.loaded
+        text: panel.preview.audioStatus
+        color: panel.theme.muted
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+    }
+}

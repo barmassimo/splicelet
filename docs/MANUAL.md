@@ -1,9 +1,32 @@
 # Editing prototype
 
-Import a local video/audio file with **Ctrl+I**, **Import media**, or a file
-drop. Each successful import appends a linked clip at the end of the timeline.
-Indexing is cancellable. An import that fails or is cancelled keeps the current
-timeline.
+## Import and place sources
+
+Use **Ctrl+I**, **File > Import sources…**, the **Sources > Import** button, or
+drop local media onto the workspace. Import indexes files in selection or drop
+order. The first source is placed automatically; later sources enter the
+library. A file drop imports the sources and opens **Sources**. It does not place
+clips at the drop position. **Cancel import** stops the current file and clears
+the remaining queue. Completed imports stay in the project. A failed file
+leaves the timeline intact and the batch continues.
+
+Drag a source row onto the timeline to place a clip. The insertion marker snaps
+to nearby clip boundaries. Hold **Alt** to place without snapping. The **+**
+button or double-click appends the source. You can place the same source more
+than once. Placement adds a clip to both lanes in one Undo step, including in
+Unlinked mode, and requires free space or a valid partial overlap on both lanes.
+
+Drag a row onto another row to reorder the library independently of the
+timeline. Use the row's remove button to remove an unused source from the
+project. Any clip or retained trim range on either lane blocks removal.
+Undo restores the source to the library. If the file is missing or changed,
+Undo reports the problem and keeps the entry available to retry.
+
+The first imported video sets the project canvas. Library reordering and
+removal preserve it. Audio-only sources contribute black video, and video
+without audio contributes silence.
+
+## Playback
 
 | Action | Control |
 |---|---|
@@ -61,7 +84,8 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
 - **Ctrl+Z** undoes an edit; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
 
 Editing retains the current playback/paused state when clips remain. Changes
-are session-only. Closing prompts before discarding timeline edits. Undo back to the initial montage clears the unsaved marker. Export does
+are session-only. Closing prompts before discarding project changes. Returning
+to the initial montage and source library clears the unsaved marker. Export does
 not save an editable project.
 
 ## Independent lanes
@@ -76,7 +100,7 @@ on the other lane. Each lane gets its own crossfades. Moves and trims can snap
 to edges on either lane. Ctrl+click can select clips across both lanes. Drag a
 selected clip to move consecutive selections together with one offset, or
 press **Delete** to remove them. Join operates on a selection in one lane.
-Import still appends matching clips to both lanes.
+Source placement adds matching clips to both lanes.
 
 ## Export
 

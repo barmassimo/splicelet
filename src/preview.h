@@ -13,6 +13,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -60,16 +61,15 @@ class Preview final : public QObject {
     Q_PROPERTY(double seekMs READ seekMs NOTIFY changed)
     Q_PROPERTY(double displayAspect READ displayAspect NOTIFY changed)
     Q_PROPERTY(int frameRevision READ frameRevision NOTIFY frameChanged)
-    Q_PROPERTY(QString sourceName READ sourceName NOTIFY changed)
-    Q_PROPERTY(QStringList sourceNames READ sourceNames NOTIFY changed)
-    Q_PROPERTY(QString mediaDetails READ mediaDetails NOTIFY changed)
+    Q_PROPERTY(QString sourceName READ sourceName NOTIFY sourcesChanged)
+    Q_PROPERTY(QVariantList importedSources READ importedSources NOTIFY sourcesChanged)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed)
 public:
     explicit Preview(FrameProvider* provider, bool muted, QObject* parent = nullptr);
     ~Preview() override;
-    bool loaded() const { return bool(source_); }
+    bool loaded() const { return timeline_ && !timeline_->sourceOrder().empty(); }
     bool busy() const { return importing_ || buffering_; }
     bool importing() const { return importing_; }
     bool playing() const { return playing_; }
@@ -100,14 +100,18 @@ public:
     double displayAspect() const;
     int frameRevision() const { return revision_; }
     QString sourceName() const;
-    QStringList sourceNames() const;
-    QString mediaDetails() const;
+    QVariantList importedSources() const;
     QString status() const { return status_; }
     QString audioStatus() const { return audioStatus_; }
     double volume() const { return volume_; }
     void setVolume(double value);
     Q_INVOKABLE void open(const QUrl& url);
+    Q_INVOKABLE void importUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void cancelImport();
+    Q_INVOKABLE void insertSource(int source, double position, int lane);
+    Q_INVOKABLE void appendSource(int source);
+    Q_INVOKABLE void moveSource(int source, int target);
+    Q_INVOKABLE void removeSource(int source);
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void seek(double position);
     Q_INVOKABLE void step(int direction);
@@ -132,7 +136,20 @@ Q_SIGNALS:
     void frameChanged();
     void editChanged();
     void exportChanged();
+    void sourcesChanged();
 private:
+    struct SourceIdentity {
+        uintmax_t size;
+        std::filesystem::file_time_type modified;
+        bool operator==(const SourceIdentity&) const = default;
+    };
+    static std::optional<SourceIdentity> sourceIdentity(const QString& path);
+    bool hasSourcePath(const QString& path) const;
+    const std::shared_ptr<const media::Index>& primarySource() const;
+    bool startNextImport();
+    void finishImport(const QString& message);
+    void placeSource(int source, std::optional<double> position, edit::Lane lane);
+    void applyHistory(bool redo);
     struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
         std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
     QVariantList clipItems(edit::Lane) const;
@@ -154,6 +171,10 @@ private:
     QString status_ = "Import a source to begin.", audioStatus_;
     std::shared_ptr<const media::Index> source_;
     montage::Sources sources_;
+    std::vector<SourceIdentity> sourceIdentities_;
+    std::deque<QString> importQueue_;
+    QString importPath_;
+    QStringList importErrors_;
     std::shared_ptr<edit::Model> timeline_;
     std::jthread exportThread_;
     std::atomic<bool> exportCancelled_{false};

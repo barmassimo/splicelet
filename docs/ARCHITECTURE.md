@@ -60,7 +60,11 @@ Delete leaves gaps unless both lanes are empty. Explicit gap removal shifts
 clips on the edited lane and can shorten the shared extent, bounded by the
 other lane's final clip. Snapshots preserve both lists, link mode, active lane,
 selection, IDs and bounds. New edits invalidate Redo. Dirty state ignores
-selection and clears when Undo restores the initial montage.
+selection and clears when the montage and source library match their initial
+state. Source IDs index append-only grids and media indexes. The visible catalog
+has a separate order. Removal keeps its grid and index available for history
+and preserves the first video canvas. Undo/Redo interleaves catalog removals
+with timeline snapshots. Import and row reorder are outside Undo.
 
 Immutable part lists map project time to source time and carry each leaf's
 ancestor spans for preview and export. Black gaps use nominal cadence. Occupied
@@ -81,8 +85,12 @@ The Qt controller owns three persistent workers: import/index, video and audio,
 plus one worker while an export is active. Exact source-edge preparation also
 runs on the import worker and is cancellable.
 Generation counters invalidate stale imports and playback requests. Queued Qt
-callbacks validate their generation before replacing the active source. Failed
-or cancelled imports retain the previous valid source.
+callbacks validate their generation before adding a source. The controller
+queues batch inputs in order and submits one indexing job at a time. The first
+successful import initializes the timeline; later imports register additional
+grids independently of clip placement. Cancellation drops queued files and
+retains completed imports. Undo of a removal validates the cached file identity
+before making the source visible again.
 
 Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
 pending request. Video queues at most six frames; audio

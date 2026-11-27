@@ -59,7 +59,8 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
         if(name=="append") {
             auto added = std::make_shared<media::Index>(media::inspect(op["path"].toString().toStdString(),[]{return false;}));
             edit::Model prepared(*added);
-            model.append(prepared.takeGrid());
+            if (!model.place(model.addSource(prepared.takeGrid()),std::nullopt,model.state().active))
+                throw std::runtime_error("Cannot append probe source.");
             sources.push_back(std::move(added));
         }
         else if (name == "unlink") model.unlink();

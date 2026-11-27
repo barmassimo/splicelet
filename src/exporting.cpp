@@ -232,8 +232,13 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
         if(!spec.source||(spec.parts.empty()&&spec.partsFor(edit::Lane::Audio).empty())||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
         if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
         QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
-        for (const auto& source : spec.sources)
-            validateDestination(QString::fromStdString(source->path),dest);
+        if (spec.activeSources) {
+            for (size_t id : *spec.activeSources)
+                validateDestination(QString::fromStdString(spec.sources.at(id)->path),dest);
+        } else {
+            for (const auto& source : spec.sources)
+                validateDestination(QString::fromStdString(source->path),dest);
+        }
         parent=QFileInfo(dest).dir().canonicalPath();
         QTemporaryDir temp(QDir(parent).filePath(".video-export-XXXXXX"));temp.setAutoRemove(false);
         if(!temp.isValid())error("Could not create the export temporary directory.");

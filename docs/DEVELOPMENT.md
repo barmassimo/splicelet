@@ -106,9 +106,24 @@ powershell -NoProfile -File scripts/launch.ps1 -Source '<local media file>' -Mut
 Omit `-Muted` for an optional physical-device smoke. An automated device test or
 PCM comparison does not establish listening quality, perceived sync or hardware
 latency. Inspect the screenshots after QML changes and listen on the actual device.
-Use sources at least three seconds long for this scripted transport sequence.
-FFmpeg can log seek/keyframe or read-interruption diagnostics during these probes;
-the numerical comparison results determine whether fixture decoding matches.
+Use sources at least three seconds long for the scripted transport sequence.
+FFmpeg can log seek/keyframe or read-interruption diagnostics during these probes.
+The numerical comparison results determine whether fixture decoding matches.
+
+For a focused Sources smoke, pass three distinct short local media files with
+audio on the first and enough duration on the second to overlap its end. Use
+a fresh output directory:
+
+```powershell
+. .\scripts\runtime.ps1
+$sourcesSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/sources-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet-cpp.exe --smoke-test --sources-smoke --muted --output $sourcesSmokeOutput '<first media>' '<second media>' '<third media>'
+```
+
+The smoke exercises batch cancellation, file drop with an unreadable file,
+catalog reorder, placement on independent lanes, append, removal and retryable
+Undo. Its output includes Sources panel screenshots and a copy of the third
+file used to test restore.
 
 ## Limits and distribution
 
