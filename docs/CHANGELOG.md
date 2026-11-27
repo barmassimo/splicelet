@@ -17,6 +17,8 @@
 - Join touching or overlapping clips as one timeline item, preserving internal
   transitions and allowing clip-wide fades and external crossfades.
 - Clip Properties panel with separate audio and video fade-in and fade-out controls.
+- Unlink audio for independent clip editing, lane crossfades and gap closure,
+  with mixed-lane selection and separate preview/export mappings.
 - Full/selection-window MP4 export using the reference FFmpeg pipeline, frozen
   snapshots, cancellation, source protection and destination-race safeguards.
 - Differential montage, PCM and decoded-export checks against Python.

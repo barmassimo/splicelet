@@ -65,6 +65,7 @@ ApplicationWindow {
         }
     }
     Action { id:splitAction;text:"Split";shortcut:"C";enabled:preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.cut() }
+    Action { id:unlinkAudioAction;objectName:"unlinkAudioAction";text:"Unlink audio";enabled:preview.lanesLinked&&preview.hasAudio&&preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.unlinkAudio() }
     Action { id:joinAction;text:"Join";shortcut:"J";enabled:preview.canJoin&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.joinSelected() }
     Action { id:deleteAction;text:"Delete";shortcut:"Delete";enabled:preview.selectionCount>0&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.deleteSelected() }
     Action { id:undoAction;text:"Undo";shortcut:"Ctrl+Z";enabled:preview.canUndo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.undo() }
@@ -72,7 +73,7 @@ ApplicationWindow {
     Action { id:exportAction;text:"Export video…";shortcut:"Ctrl+E";enabled:preview.hasClips&&!preview.exporting&&!preview.importing&&root.transportKeysEnabled;onTriggered:exportOptions.open() }
     menuBar: MenuBar {
         Menu {title:"File";MenuItem{text:"Import media…";onTriggered:root.choose()} MenuItem{action:exportAction}}
-        Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction}}
+        Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction} MenuSeparator{} MenuItem{action:unlinkAudioAction}}
     }
     Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled;onActivated: root.choose() }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
@@ -171,7 +172,7 @@ ApplicationWindow {
                                 Label { text: preview.audioStatus; wrapMode: Text.Wrap; Layout.fillWidth: true; color: root.mutedInk }
                                 Label { text: "Original files stay unchanged."; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
                                 Item { Layout.preferredHeight: 20 }
-                                Label { text: "Audio and video are linked.\nDrag a clip onto another to crossfade.\nC: split · Delete: remove selection\nProjects cannot be saved yet."; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.mutedInk; font.pixelSize: 12 }
+                                Label { text: "Drag a clip onto another to crossfade.\nC: split · Delete: remove selection\nProjects cannot be saved yet."; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.mutedInk; font.pixelSize: 12 }
                             }
                         }
                     }
@@ -215,7 +216,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Label { text: "Timeline"; color: root.ink; font.bold: true }
                     Item { Layout.fillWidth: true }
-                    Label { text: "Linked audio/video"; color: root.mutedInk; font.pixelSize: 11 }
+                    Label { text: preview.lanesLinked ? "Linked audio/video" : "Independent audio/video"; color: root.mutedInk; font.pixelSize: 11 }
                 }
                 EditTimeline {Layout.fillWidth:true;Layout.fillHeight:true;preview:root.preview;theme:root.uiTheme}
             }

@@ -23,18 +23,18 @@ and seek restart decoding; changing the source never writes to the original file
 
 ## Selection and editing
 
-Audio and video stay linked. Click either lane's clip to select without moving
-the playhead; Ctrl+click toggles clips and Shift+click selects a range.
+Audio and video start linked, so timeline edits affect both lanes. Click either
+lane's clip to select without moving the playhead; Ctrl+click toggles clips and Shift+click selects a range.
 Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
 
 - **C**, or **Edit > Split**, divides before the current source frame/block.
   It becomes the first of the right clip, which is selected. Boundaries and
   empty gaps cannot be split.
-- Drag either edge of a clip to trim or extend it on both lanes. The outline
+- Drag either edge of a clip to trim or extend it. The outline
   shows the resulting interval before you release. Edges align to source frames
   or audio blocks and stop at the project start or an adjacent clip. Hold **Alt**
   to bypass snapping to the playhead and nearby timeline edges.
-- Drag the body of a clip to move it on both lanes. Overlap the end of one clip
+- Drag the body of a clip to move it. Overlap the end of one clip
   with the beginning of another to create a linear audio and video crossfade.
   The highlighted intersection shows the transition. A clip cannot fully contain
   a neighboring clip or overlap two others at the same instant. A transition
@@ -42,12 +42,13 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
   Split is available outside transitions.
 - Select exactly two consecutive clips that touch or partially overlap, then
   press **J** or choose **Edit > Join**. The result is one selectable clip on
-  both lanes. Its internal crossfade stays in the preview and export. You can
+  the edited lane and its linked partner, when linked. Its internal crossfade stays in the preview and export. You can
   join the result again, move it, trim its outside edges on their source grids,
   or split it outside transitions, including at a touching join. Trimming stops
   before the edge fragment would disappear or change an internal transition.
 - With one clip selected, **Properties** shows separate **Video** and **Audio**
-  fade-in and fade-out controls for its available streams. The sliders cover
+  fade-in and fade-out controls for its available streams. After unlinking,
+  Properties shows controls for the selected lane. The sliders cover
   0–4 seconds in 0.01-second steps. Type another duration up to the full clip
   length and press Enter or leave the field to apply it. Fades default to 0 s (off).
   On a joined clip, the fades span the whole result, including internal cuts
@@ -63,12 +64,27 @@ Editing retains the current playback/paused state when clips remain. Changes
 are session-only. Closing prompts before discarding timeline edits. Undo back to the initial montage clears the unsaved marker. Export does
 not save an editable project.
 
+## Independent lanes
+
+Choose **Edit > Unlink audio** to separate both lanes across the project.
+It requires imported audio and works with any selection. Undo restores the
+linked lanes if you undo back through the unlink edit.
+
+Click a clip to choose the active lane. **C** splits that lane; dragging a trim
+edge or closing a gap changes only its lane. Gap closure cannot shorten material
+on the other lane. Each lane gets its own crossfades. Moves and trims can snap
+to edges on either lane. Ctrl+click can select clips across both lanes. Drag a
+selected clip to move consecutive selections together with one offset, or
+press **Delete** to remove them. Join operates on a selection in one lane.
+Import still appends matching clips to both lanes.
+
 ## Export
 
 **File > Export video…**, or **Ctrl+E**, opens scope options and a native save
 dialog. **All** is the default every time. **Selected** uses the outer bounds of
-selected clips, including gaps and any intervening clips. At least one clip is
-required. The suggested name is `<source>_exported.mp4`.
+selected clips across both lanes, including gaps and any intervening clips.
+The export renders both lanes within that window. At least one clip is required
+in either lane. The suggested name is `<source>_exported.mp4`.
 
 Export produces a new MP4 using H.264 CRF 18 / veryfast / yuv420p and, when audio
 is present, stereo 48 kHz AAC at 320 kbit/s. Missing video becomes black; gaps
@@ -82,7 +98,7 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Duplication, independent lanes, waveforms,
+Duplication, waveforms,
 thumbnails, normalization and project loading/saving are outside this prototype. Theme and volume reset on restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 

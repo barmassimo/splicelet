@@ -1,7 +1,7 @@
 # Architecture
 
-This editing prototype covers linked multi-source timelines and automatic
-crossfades. C++ owns the media backend; Qt Quick/QML owns the window and
+This editing prototype covers multi-source timelines, independent audio/video
+editing and automatic crossfades. C++ owns the media backend; Qt Quick/QML owns the window and
 navigation controls. It reuses the original icon and QML theme.
 
 ## Media core
@@ -37,8 +37,9 @@ overlapping consecutive clips as children with relative starts. Children retain
 their timing and effects. Join creates one history entry and writes no media.
 Each sibling list permits partial overlaps between consecutive clips. Equal
 starts, full containment and triple overlaps within a sibling list are rejected.
-The single top-level list represents both linked lanes. Audio-only edits use
-decoded block anchors.
+Linked mode shares one top-level list. Unlink snapshots an independent audio
+list with unique IDs, preserving exact ranges and effects. Source grids remain
+shared. Audio-only source edits use decoded block anchors.
 
 Source edges and project positions use reduced signed 64-bit rationals with
 checked arithmetic and 128-bit intermediate comparisons. Overflow is an explicit
@@ -49,14 +50,17 @@ Split selects the right clip and preserves reserves. Trim maps the dragged edge
 to the nearest permitted indexed source edge while anchoring the opposite edge.
 It retains at least one indexed interval and honors the adjacent clip and project
 bounds. Compound trims delegate to the edge child and keep internal transitions
-intact. A split partitions children at the cut and rejects cuts inside transitions. Both lanes preview the candidate, and release commits one history
-entry. The last clip determines the extent after a successful trim.
+intact. A split partitions children at the cut and rejects cuts inside
+transitions. Linked trims preview both lanes. Release commits one history entry.
+In independent mode, split uses the active lane and trim uses the dragged lane.
+A move applies one exact offset to all selected clips and validates both lanes
+before committing.
 
-Delete leaves gaps unless no clips remain, which resets the extent to zero.
-Explicit gap removal shifts
-later clips and shortens the extent. Snapshots preserve clips, selection, IDs and
-bounds; new edits invalidate Redo. Selection alone does not create an edit. Dirty
-state ignores selection and clears when Undo restores the initial montage.
+Delete leaves gaps unless both lanes are empty. Explicit gap removal shifts
+clips on the edited lane and can shorten the shared extent, bounded by the
+other lane's final clip. Snapshots preserve both lists, link mode, active lane,
+selection, IDs and bounds. New edits invalidate Redo. Dirty state ignores
+selection and clears when Undo restores the initial montage.
 
 Immutable part lists map project time to source time and carry each leaf's
 ancestor spans for preview and export. Black gaps use nominal cadence. Occupied
@@ -80,7 +84,7 @@ Generation counters invalidate stale imports and playback requests. Queued Qt
 callbacks validate their generation before replacing the active source. Failed
 or cancelled imports retain the previous valid source.
 
-Playback requests snapshot the parts and project duration. Each decoder has one
+Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
 pending request. Video queues at most six frames; audio
 queues at most half a second of stereo PCM, emitted in blocks of at most 4096
 frames. Indexes themselves grow with source duration. Seeks replace pending work
@@ -98,8 +102,9 @@ Volume is sink attenuation from 0 to 100%; it does not alter decoded PCM.
 
 ## Export and source protection
 
-An immutable export specification freezes source, parts, duration and window;
-later edits cannot change a running export. A worker prepares stereo 48 kHz float
+An immutable export specification freezes the source catalog, both lane mappings,
+shared duration and window.
+Later edits cannot change a running export. A worker prepares stereo 48 kHz float
 PCM, then uses QProcess with an argument list, no shell and no extra console.
 The launcher supplies the explicit FFmpeg path; system PATH is not searched.
 
@@ -121,7 +126,7 @@ to QML are throttled to about 10 Hz.
 ## GUI and build identity
 
 The QML window contains the Properties and Sources tabs, fitted preview, transport, menus and
-linked clip lanes. Clip clicks select without seeking; the ruler navigates and
+clip lanes. Clip clicks select without seeking; the ruler navigates and
 gap controls close gaps. Model notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate
 transport/edit shortcuts. Appearance is session-local and separate from the

@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cstring>
 
+namespace {
+edit::Lane track(int lane) { return lane == 1 ? edit::Lane::Audio : edit::Lane::Video; }
+}
+
 FrameProvider::FrameProvider() : QQuickImageProvider(QQuickImageProvider::Image), image_(16,9,QImage::Format_RGB888) { image_.fill(Qt::black); }
 QImage FrameProvider::requestImage(const QString&, QSize* size, const QSize&) {
     QMutexLocker lock(&mutex_);
@@ -222,12 +226,17 @@ void Preview::request(double position, bool playing) {
     position_ = std::clamp(position,0.,duration());
     base_ = position_; playing_ = playing&&hasClips(); buffering_ = hasClips(); seekTimer_.start();
     status_ = playing ? "Buffering..." : "Seeking...";
+    const bool renderAudio = hasAudio() && playing_ && sink_;
+    auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
+    auto audioParts = renderAudio && !lanesLinked()
+        ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
     { std::lock_guard lock(mutex_);
       frames_.clear(); audio_.clear(); audioSamples_ = 0; decoderError_.clear();
-      Request job{gen,source_,position_,playing_,std::make_shared<const std::vector<edit::Part>>(timeline_->parts()),duration(),sources_};
+      Request job{gen,source_,position_,playing_,std::move(parts),duration(),sources_};
       fittedFrames_ = sources_.size() > 1 || montage::composed(*job.parts,edit::Lane::Video);
-      videoEof_ = !hasClips(); audioEof_ = !hasAudio() || !playing_ || !sink_;
+      videoEof_ = !hasClips(); audioEof_ = !renderAudio;
       videoJob_ = hasClips() ? std::optional<Request>(job) : std::nullopt;
+      job.parts = std::move(audioParts);
       audioJob_ = !audioEof_ ? std::optional<Request>(job) : std::nullopt; }
     if (!hasClips()) {
         QImage black(640,360,QImage::Format_RGB888); black.fill(Qt::black); provider_->put(black);
@@ -250,17 +259,17 @@ void Preview::step(int direction) {
     if (!source_ || importing_) return;
     request(timeline_->step(position_,direction),false);
 }
-QVariantList Preview::clips() const {
+QVariantList Preview::clipItems(edit::Lane lane) const {
     QVariantList result;if(!timeline_)return result;
-    for(const auto& c:timeline_->state().clips)result.append(QVariantMap{{"id",QVariant::fromValue<qulonglong>(c.id)},
+    for(const auto& c:timeline_->state().forLane(lane))result.append(QVariantMap{{"id",QVariant::fromValue<qulonglong>(c.id)},
         {"start",c.start.seconds()},{"end",timeline_->end(c).seconds()},{"selected",timeline_->state().selected.contains(c.id)},
         {"name",c.children.empty() ? QFileInfo(QString::fromStdString(sources_[c.source]->path)).fileName()
                                     : QStringLiteral("Joined clip")}});
     return result;
 }
-QVariantList Preview::gaps() const {
+QVariantList Preview::gapItems(edit::Lane lane) const {
     QVariantList result;if(!timeline_)return result;
-    for(auto [start,end]:timeline_->gaps())result.append(QVariantMap{{"start",start.seconds()},{"end",end.seconds()}});
+    for(auto [start,end]:timeline_->gaps(lane))result.append(QVariantMap{{"start",start.seconds()},{"end",end.seconds()}});
     return result;
 }
 void Preview::edited(bool success) {
@@ -281,11 +290,28 @@ QVariantMap Preview::selectedFades() const {
         }
     };
     media(media,*clip);
+    if (!lanesLinked()) {
+        video = video && timeline_->state().active == edit::Lane::Video;
+        audio = audio && timeline_->state().active == edit::Lane::Audio;
+    }
     return {{"id",QString::number(clip->id)},{"name",clip->children.empty()
                 ? QFileInfo(QString::fromStdString(sources_.at(clip->source)->path)).fileName() : QStringLiteral("Joined clip")},
             {"video",video},{"audio",audio},{"videoIn",clip->fades.video.in.seconds()},
             {"videoOut",clip->fades.video.out.seconds()},{"audioIn",clip->fades.audio.in.seconds()},
             {"audioOut",clip->fades.audio.out.seconds()},{"duration",timeline_->length(*clip).seconds()}};
+}
+void Preview::unlinkAudio() {
+    if (!hasAudio() || !hasClips() || busy() || !lanesLinked()) return;
+    try {
+        if (timeline_->unlink()) {
+            status_ = "Audio unlinked. Edit audio and video independently.";
+            Q_EMIT editChanged();
+            Q_EMIT changed();
+        }
+    } catch (const std::exception& error) {
+        status_ = QString::fromUtf8(error.what());
+        Q_EMIT changed();
+    }
 }
 void Preview::joinSelected() {
     if (!canJoin() || importing_) return;
@@ -308,33 +334,38 @@ void Preview::setSelectedFade(const QString& clipId, bool video, bool fadeIn, do
         Q_EMIT changed();
     }
 }
-void Preview::selectClip(int index,bool toggle,bool extend) {if(timeline_&&!importing_&&index>=0){timeline_->select(size_t(index),toggle,extend);Q_EMIT editChanged();}}
-QVariantMap Preview::trimTarget(int index, bool left, double position) const {
+void Preview::selectClip(int index,bool toggle,bool extend,int lane) {
+    if (timeline_ && !importing_ && index >= 0) {
+        timeline_->select(size_t(index),toggle,extend,track(lane));
+        Q_EMIT editChanged();
+    }
+}
+QVariantMap Preview::trimTarget(int index, bool left, double position, int lane) const {
     if (!timeline_ || importing_ || index < 0) return {};
     try {
-        auto clip = timeline_->trimCandidate(size_t(index), left ? edit::Edge::Left : edit::Edge::Right, position);
+        auto clip = timeline_->trimCandidate(size_t(index), left ? edit::Edge::Left : edit::Edge::Right, position,track(lane));
         if (clip) return {{"start", clip->start.seconds()}, {"end", timeline_->end(*clip).seconds()}};
     } catch (const std::overflow_error&) {
         return {};
     }
     return {};
 }
-void Preview::trimClip(int index, bool left, double position) {
+void Preview::trimClip(int index, bool left, double position, int lane) {
     if (!timeline_ || importing_ || index < 0) return;
     try {
-        if (timeline_->trim(size_t(index), left ? edit::Edge::Left : edit::Edge::Right, position)) edited(true);
+        if (timeline_->trim(size_t(index), left ? edit::Edge::Left : edit::Edge::Right, position,track(lane))) edited(true);
     } catch (const std::exception& error) {
         status_ = QString::fromUtf8(error.what());
         Q_EMIT changed();
     }
 }
-void Preview::moveClip(int index, double position) {
+void Preview::moveClip(int index, double position, int lane) {
     if (!timeline_ || importing_ || index < 0) return;
     try {
-        if (timeline_->move(size_t(index),position)) {
+        if (timeline_->move(size_t(index),position,track(lane))) {
             edited(true);
         } else {
-            status_ = "Cannot place the clip here. Check the overlap and the number of active source ranges.";
+            status_ = "Cannot move the selection here. Select consecutive clips in each lane and check the overlaps.";
             Q_EMIT changed();
         }
     } catch (const std::exception& error) {
@@ -343,7 +374,23 @@ void Preview::moveClip(int index, double position) {
     }
 }
 void Preview::deleteSelected() {if(timeline_&&!importing_)edited(timeline_->erase());}
-void Preview::removeGap(int index) {if(timeline_&&!importing_&&index>=0)try{edited(timeline_->removeGap(size_t(index)));}catch(const std::exception& e){status_=QString::fromUtf8(e.what());Q_EMIT changed();}}
+void Preview::removeGap(int index,int lane) {
+    if (timeline_ && !importing_ && index >= 0) {
+        try {
+            const auto gaps = timeline_->gaps(track(lane));
+            if (size_t(index) >= gaps.size()) return;
+            const auto [start,finish] = gaps[size_t(index)];
+            if (timeline_->removeGap(size_t(index),track(lane))) {
+                if (!lanesLinked() && position_ >= start.seconds())
+                    position_ = std::max(start.seconds(),position_-(finish-start).seconds());
+                edited(true);
+            }
+        } catch (const std::exception& error) {
+            status_ = QString::fromUtf8(error.what());
+            Q_EMIT changed();
+        }
+    }
+}
 void Preview::undo() {if(timeline_&&!importing_)edited(timeline_->undo());}
 void Preview::redo() {if(timeline_&&!importing_)edited(timeline_->redo());}
 void Preview::cancelExport() {std::lock_guard lock(finalizeLock_);exportCancelled_=true;}
@@ -359,6 +406,7 @@ void Preview::exportTo(const QUrl& destination,bool selected) {
         if(selected){auto window=timeline_->selectionWindow();if(!window)throw std::runtime_error("Select clips to export.");start=window->first;end=window->second;}
         auto path=exporting::validateDestination(QString::fromStdString(source_->path),destination.toLocalFile());
         exporting::Spec spec{source_,timeline_->parts(),duration(),start,end,sources_};
+        if (!lanesLinked()) spec.audioParts = timeline_->parts(edit::Lane::Audio);
         if(exportThread_.joinable())exportThread_.join();
         exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatus_="Preparing export...";Q_EMIT exportChanged();
         auto executable=qEnvironmentVariable("SPLICELET_FFMPEG");

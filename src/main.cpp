@@ -134,6 +134,7 @@ int main(int argc, char** argv) {
         parser.addOption({"audio-seconds","Probe PCM length.","seconds","1"});
         parser.addOption({"smoke-test","Exercise the real QML window automatically."});
         parser.addOption({"edit-smoke","Also exercise timeline editing and export (source at most 30 s)."});
+        parser.addOption({"unlink-smoke","Exercise Unlink audio and lane-specific editing in the real QML window."});
         parser.addOption({"join-smoke","Also join the overlapping clips and apply a fade in the real QML window."});
         parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
         parser.process(app);
@@ -169,7 +170,7 @@ int main(int argc, char** argv) {
                     auto finishSmoke=[&] {
                         save(folder+"/report.json",QJsonDocument(QJsonObject{{"passed",true},{"elapsedMs",double(total.elapsed())},
                             {"importMs",preview.importMs()},{"seekMs",preview.seekMs()},{"audioStatus",preview.audioStatus()},
-                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
+                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"unlinking",parser.isSet("unlink-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
                         smokeTimer.stop();preview.close();app.exit(0);
                     };
                     if (preview.status().startsWith("Playback failed") || preview.status().startsWith("Import failed"))
@@ -213,6 +214,15 @@ int main(int argc, char** argv) {
                             previous = preview.duration();
                             preview.open(QUrl::fromLocalFile(QFileInfo(files[1]).absoluteFilePath()));
                             phase = 30;
+                        } else if (parser.isSet("unlink-smoke")) {
+                            auto* action = window->findChild<QObject*>("unlinkAudioAction");
+                            if (!action || !action->property("enabled").toBool() ||
+                                !QMetaObject::invokeMethod(action,"trigger",Q_ARG(QObject*,nullptr)))
+                                throw std::runtime_error("The Edit menu Unlink audio action is unavailable.");
+                            if (preview.lanesLinked() || action->property("enabled").toBool())
+                                throw std::runtime_error("Unlink audio did not disable the action after separating the lanes.");
+                            preview.seek(preview.duration()/2);
+                            phase = 40;
                         } else if(parser.isSet("edit-smoke")) {
                             if(preview.duration()>30)throw std::runtime_error("Edit smoke requires a source at most 30 seconds long.");
                             previous=preview.duration();preview.seek(previous*.2);phase=10;
@@ -286,6 +296,52 @@ int main(int argc, char** argv) {
                         if (fades.value("videoOut").toDouble()<=0.)
                             throw std::runtime_error("The video fade slider did not commit independently.");
                         window->grabWindow().save(folder+"/joined.png");
+                        finishSmoke();
+                    } else if (phase==40 && !preview.busy()) {
+                        auto* clip = findVisual(window->contentItem(),"clip_1_0");
+                        if (!clip) throw std::runtime_error("The independent audio clip is missing.");
+                        const auto point = clip->mapToScene(QPointF(clip->width()/2,clip->height()/2)).toPoint();
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
+                        QTest::keyClick(window,Qt::Key_C);
+                        phase = 41;
+                    } else if (phase==41 && !preview.busy()) {
+                        if (preview.clips().size()!=1 || preview.audioClips().size()!=2 ||
+                            preview.selectedFades().value("video").toBool() ||
+                            !preview.selectedFades().value("audio").toBool())
+                            throw std::runtime_error("Split or Properties changed the wrong lane.");
+                        window->grabWindow().save(folder+"/unlinked.png");
+                        auto* clip = findVisual(window->contentItem(),"clip_1_0");
+                        if (!clip) throw std::runtime_error("The first audio fragment is missing.");
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+                            clip->mapToScene(QPointF(clip->width()/2,clip->height()/2)).toPoint());
+                        QTest::keyClick(window,Qt::Key_Delete);
+                        phase = 42;
+                    } else if (phase==42 && !preview.busy()) {
+                        auto* gap = findVisual(window->contentItem(),"gap_1_0");
+                        if (!gap || !preview.gaps().isEmpty())
+                            throw std::runtime_error("Delete left a gap on the wrong lane.");
+                        QTest::mouseMove(window,gap->mapToScene(QPointF(gap->width()/2,gap->height()/2)).toPoint());
+                        phaseTime.restart();
+                        phase = 43;
+                    } else if (phase==43 && phaseTime.elapsed()>150) {
+                        auto* closeGap = findVisual(window->contentItem(),"gapRemove_1_0");
+                        if (!closeGap || !closeGap->isVisible())
+                            throw std::runtime_error("The audio gap control is unavailable.");
+                        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+                            closeGap->mapToScene(QPointF(closeGap->width()/2,closeGap->height()/2)).toPoint());
+                        phase = 44;
+                    } else if (phase==44 && !preview.busy()) {
+                        if (preview.clips().size()!=1 || preview.audioClips().size()!=1 ||
+                            preview.audioClips().first().toMap().value("start").toDouble()!=0. ||
+                            !preview.gaps().isEmpty())
+                            throw std::runtime_error("Audio gap closure changed the wrong interval.");
+                        window->grabWindow().save(folder+"/audio-gap-closed.png");
+                        for (int edit = 0; edit < 4; ++edit)
+                            QTest::keyClick(window,Qt::Key_Z,Qt::ControlModifier);
+                        if (!preview.lanesLinked() || preview.audioClips().size()!=1)
+                            throw std::runtime_error("Undo did not restore linked clips.");
+                        QTest::keyClick(window,Qt::Key_Y,Qt::ControlModifier);
+                        if (preview.lanesLinked()) throw std::runtime_error("Redo did not restore unlinked mode.");
                         finishSmoke();
                     } else if(phase==10&&!preview.busy()) {
                         QTest::keyClick(window,Qt::Key_C);phase=11;

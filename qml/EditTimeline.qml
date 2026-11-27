@@ -7,6 +7,18 @@ Item {
     required property var theme
     property int trimIndex: -1
     property int moveIndex: -1
+    property int gestureLane: 0
+    property var moveItems: []
+    property real moveAnchor: 0
+    property real moveDelta: 0
+
+    function clipsFor(lane) {
+        return lane === 0 ? preview.clips : preview.audioClips
+    }
+
+    function gapIndexName(lane, index) {
+        return (preview.lanesLinked ? "" : lane + "_") + index
+    }
     property real trimStart: 0
     property real trimEnd: 0
 
@@ -14,10 +26,15 @@ Item {
         trimIndex = -1
     }
 
-    function snappedTrimPosition(position, secondsPerPixel) {
-        const anchors = [0, preview.duration, preview.position]
+    function snappedTrimPosition(position, secondsPerPixel, includePlayhead = true) {
+        const anchors = [0, preview.duration]
+        if (includePlayhead)
+            anchors.push(preview.position)
         for (const clip of preview.clips)
             anchors.push(clip.start, clip.end)
+        if (!preview.lanesLinked)
+            for (const clip of preview.audioClips)
+                anchors.push(clip.start, clip.end)
         let nearest = position
         let distance = 8 * secondsPerPixel
         for (const anchor of anchors) {
@@ -25,6 +42,43 @@ Item {
             if (delta <= distance) {
                 nearest = anchor
                 distance = delta
+            }
+        }
+        return nearest
+    }
+
+    function movingItems(clip, lane) {
+        if (!clip.selected)
+            return [{id: clip.id, start: clip.start, end: clip.end, lane: lane}]
+        const items = []
+        for (let side = 0; side < 2; ++side) {
+            if (preview.lanesLinked && side !== lane)
+                continue
+            for (const item of clipsFor(side))
+                if (item.selected)
+                    items.push({id: item.id, start: item.start, end: item.end, lane: side})
+        }
+        return items
+    }
+
+    function snappedMovePosition(position, secondsPerPixel) {
+        const anchors = [0, preview.duration, preview.position]
+        for (let side = 0; side < (preview.lanesLinked ? 1 : 2); ++side)
+            for (const clip of clipsFor(side))
+                if (!moveItems.some(item => item.id === clip.id))
+                    anchors.push(clip.start, clip.end)
+        let nearest = position
+        let distance = 8 * secondsPerPixel
+        for (const item of moveItems) {
+            for (const edge of [item.start,item.end]) {
+                for (const anchor of anchors) {
+                    const target = anchor - (edge - moveAnchor)
+                    const delta = Math.abs(position - target)
+                    if (delta <= distance) {
+                        nearest = target
+                        distance = delta
+                    }
+                }
             }
         }
         return nearest
@@ -39,34 +93,70 @@ Item {
         model: 9
         Label {required property int index;x: index*(root.width-60)/8;text:root.preview.duration<60?(root.preview.duration*index/8).toFixed(2)+"s":root.preview.formatTime(root.preview.duration*index/8).slice(root.preview.duration>=3600?0:3,8);color:root.theme.muted;font.pixelSize:10;font.family:"Consolas"}
     }
-    MouseArea {x:0;y:0;width:parent.width;height:20;enabled:root.preview.hasClips&&!root.preview.importing;cursorShape:Qt.PointingHandCursor
-        onPressed:function(mouse){root.preview.seek(mouse.x/width*root.preview.duration)}
-        onPositionChanged:function(mouse){if(pressed)root.preview.seek(mouse.x/width*root.preview.duration)}
+    MouseArea {
+        x: 0; y: 0; width: parent.width; height: 20
+        enabled: root.preview.hasClips && !root.preview.importing
+        cursorShape: Qt.PointingHandCursor
+        function seekAt(mouse) {
+            const secondsPerPixel = root.preview.duration / width
+            let target = mouse.x * secondsPerPixel
+            if (!root.preview.lanesLinked && !(mouse.modifiers & Qt.AltModifier))
+                target = root.snappedTrimPosition(target,secondsPerPixel,false)
+            root.preview.seek(target)
+        }
+        onPressed: mouse => seekAt(mouse)
+        onPositionChanged: mouse => { if (pressed) seekAt(mouse) }
+    }
+    component GapItem: Rectangle {
+        id: gap
+        required property var modelData
+        required property int index
+        required property int laneIndex
+        objectName: "gap_" + root.gapIndexName(laneIndex,index)
+        x: root.width*modelData.start/Math.max(.001,root.preview.duration)
+        width: Math.max(2,root.width*(modelData.end-modelData.start)/Math.max(.001,root.preview.duration))
+        height: root.preview.lanesLinked ? 53 : 24
+        color: root.theme.gap
+        border.color: root.theme.gapBorder
+        MouseArea {
+            anchors.fill: parent
+            onClicked: function(mouse) {
+                root.preview.seek(gap.modelData.start+mouse.x/width*(gap.modelData.end-gap.modelData.start))
+            }
+        }
+        HoverHandler { id: gapHover }
+        Button {
+            objectName: "gapRemove_" + root.gapIndexName(gap.laneIndex,gap.index)
+            anchors.centerIn: parent
+            width: 24; height: 24; text: "×"
+            visible: gapHover.hovered || hovered
+            enabled: !root.preview.importing
+            onClicked: root.preview.removeGap(gap.index,gap.laneIndex)
+            Accessible.name: "Remove gap"
+            ToolTip.text: "Remove gap"
+            ToolTip.visible: hovered
+        }
     }
     Repeater {
-        model:root.preview.gaps
-        Rectangle {
-            id: gap
-            objectName: "gap_"+index
-            required property var modelData
-            required property int index
-            x:root.width*modelData.start/Math.max(.001,root.preview.duration)
-            width:Math.max(2,root.width*(modelData.end-modelData.start)/Math.max(.001,root.preview.duration));y:23;height:53
-            color:root.theme.gap;border.color:root.theme.gapBorder
-            MouseArea {anchors.fill:parent;onClicked:function(mouse){root.preview.seek(gap.modelData.start+mouse.x/width*(gap.modelData.end-gap.modelData.start))}}
-            HoverHandler {id:gapHover}
-            Button {objectName:"gapRemove_"+gap.index;anchors.centerIn:parent;width:24;height:24;text:"×";visible:gapHover.hovered||hovered;enabled:!root.preview.importing
-                onClicked:root.preview.removeGap(gap.index);Accessible.name:"Remove gap";ToolTip.text:"Remove gap";ToolTip.visible:hovered}
-        }
+        model: root.preview.lanesLinked ? root.preview.gaps : []
+        GapItem { laneIndex: root.preview.activeLane; y: 23 }
     }
     Repeater {
         model:2
         Item {
             id:lane
             required property int index
-            y:23+index*29;width:root.width;height:24;visible:index===0?root.preview.hasVideo:root.preview.hasAudio
+            readonly property var clips: root.clipsFor(index)
+            y: 23 + index*29
+            width: root.width
+            height: 24
+            visible: index === 0 ? root.preview.hasVideo || !root.preview.lanesLinked : root.preview.hasAudio
             Repeater {
-                model:root.preview.clips
+                model: root.preview.lanesLinked ? [] : lane.index === 0 ? root.preview.gaps : root.preview.audioGaps
+                GapItem { laneIndex: lane.index }
+            }
+            Repeater {
+                model:lane.clips
                 Rectangle {
                     id: timelineClip
                     objectName: "clip_"+lane.index+"_"+index
@@ -86,7 +176,6 @@ Item {
                         property real pressX
                         property real secondsPerPixel
                         property real originalStart
-                        property real clipLength
                         property bool moved: false
                         property bool canMove: false
 
@@ -99,16 +188,19 @@ Item {
                                 return
                             let target = originalStart + delta * secondsPerPixel
                             if (!(mouse.modifiers & Qt.AltModifier))
-                                target = root.snappedTrimPosition(target, secondsPerPixel)
-                            root.trimStart = Math.max(0, target)
-                            root.trimEnd = root.trimStart + clipLength
+                                target = root.snappedMovePosition(target, secondsPerPixel)
+                            const earliest = Math.min(...root.moveItems.map(item => item.start))
+                            root.moveDelta = Math.max(-earliest, target - originalStart)
                         }
 
                         onPressed: function(mouse) {
                             pressX = mapToItem(root, mouse.x, mouse.y).x
                             secondsPerPixel = Math.max(.001, root.preview.duration) / root.width
                             originalStart = timelineClip.modelData.start
-                            clipLength = timelineClip.modelData.end - originalStart
+                            root.moveItems = root.movingItems(timelineClip.modelData,lane.index)
+                            root.moveAnchor = originalStart
+                            root.moveDelta = 0
+                            root.gestureLane = lane.index
                             moved = false
                             canMove = !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
                             root.moveIndex = timelineClip.index
@@ -123,18 +215,14 @@ Item {
                                 return
                             root.moveIndex = -1
                             if (moved) {
-                                root.clearTrim()
-                                root.preview.moveClip(timelineClip.index, root.trimStart)
+                                root.preview.moveClip(timelineClip.index, originalStart + root.moveDelta, lane.index)
                             } else {
                                 root.preview.selectClip(timelineClip.index, !!(mouse.modifiers & Qt.ControlModifier),
-                                                        !!(mouse.modifiers & Qt.ShiftModifier))
+                                                        !!(mouse.modifiers & Qt.ShiftModifier), lane.index)
                             }
                         }
                         onCanceled: { root.moveIndex = -1; root.clearTrim() }
-                        onMovedChanged: {
-                            if (moved && root.moveIndex === timelineClip.index)
-                                root.trimIndex = timelineClip.index
-                        }
+
                     }
                     Repeater {
                         model: ["left", "right"]
@@ -172,7 +260,7 @@ Item {
                                     let target = originalEdge + delta * secondsPerPixel
                                     if (!(mouse.modifiers & Qt.AltModifier))
                                         target = root.snappedTrimPosition(target, secondsPerPixel)
-                                    const candidate = root.preview.trimTarget(timelineClip.index, handle.leftEdge, target)
+                                    const candidate = root.preview.trimTarget(timelineClip.index, handle.leftEdge, target, lane.index)
                                     if (candidate.start !== undefined) {
                                         root.trimStart = candidate.start
                                         root.trimEnd = candidate.end
@@ -186,6 +274,7 @@ Item {
                                     moved = false
                                     root.trimStart = timelineClip.modelData.start
                                     root.trimEnd = timelineClip.modelData.end
+                                    root.gestureLane = lane.index
                                     root.trimIndex = timelineClip.index
                                 }
                                 onPositionChanged: function(mouse) {
@@ -199,10 +288,10 @@ Item {
                                     const target = handle.leftEdge ? root.trimStart : root.trimEnd
                                     root.clearTrim()
                                     if (moved)
-                                        root.preview.trimClip(timelineClip.index, handle.leftEdge, target)
+                                        root.preview.trimClip(timelineClip.index, handle.leftEdge, target, lane.index)
                                     else
                                         root.preview.selectClip(timelineClip.index, !!(mouse.modifiers & Qt.ControlModifier),
-                                                                !!(mouse.modifiers & Qt.ShiftModifier))
+                                                                !!(mouse.modifiers & Qt.ShiftModifier), lane.index)
                                 }
                                 onCanceled: root.clearTrim()
                             }
@@ -211,11 +300,11 @@ Item {
                 }
             }
             Repeater {
-                model: root.preview.clips.length
+                model: lane.clips.length
                 Rectangle {
                     required property int index
-                    readonly property var incoming: root.preview.clips[index]
-                    readonly property var outgoing: index > 0 ? root.preview.clips[index-1] : null
+                    readonly property var incoming: lane.clips[index]
+                    readonly property var outgoing: index > 0 ? lane.clips[index-1] : null
                     z: 2
                     visible: !!incoming && !!outgoing && incoming.start < outgoing.end
                     x: (incoming ? incoming.start : 0) * lane.width / Math.max(.001, root.preview.duration)
@@ -226,9 +315,24 @@ Item {
                     border.color: root.theme.text
                 }
             }
+            Repeater {
+                model: root.moveIndex < 0 || Math.abs(root.moveDelta) < 1e-9 ? []
+                    : root.moveItems.filter(item => root.preview.lanesLinked || item.lane === lane.index)
+                Rectangle {
+                    required property var modelData
+                    z: 3
+                    x: root.width * (modelData.start + root.moveDelta) / Math.max(.001,root.preview.duration)
+                    width: Math.max(2,root.width * (modelData.end-modelData.start) / Math.max(.001,root.preview.duration))
+                    height: lane.height
+                    radius: 3
+                    color: "transparent"
+                    border.color: root.theme.accent
+                    border.width: 2
+                }
+            }
             Rectangle {
                 z: 3
-                visible: root.trimIndex >= 0
+                visible: root.trimIndex >= 0 && (root.preview.lanesLinked || lane.index === root.gestureLane)
                 x: root.width * root.trimStart / Math.max(.001, root.preview.duration)
                 width: Math.max(2, root.width * (root.trimEnd - root.trimStart) / Math.max(.001, root.preview.duration))
                 height: lane.height

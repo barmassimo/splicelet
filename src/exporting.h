@@ -10,6 +10,10 @@ struct Spec {
     std::vector<edit::Part> parts;
     double duration=0,start=0,end=0;
     montage::Sources sources;
+    std::optional<std::vector<edit::Part>> audioParts;
+    const std::vector<edit::Part>& partsFor(edit::Lane lane) const {
+        return audioParts && lane == edit::Lane::Audio ? *audioParts : parts;
+    }
 };
 struct Result { QString state,message; };
 using Progress=std::function<void(double,const QString&)>;

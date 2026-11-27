@@ -38,6 +38,10 @@ class Preview final : public QObject {
     Q_PROPERTY(bool hasAudio READ hasAudio NOTIFY changed)
     Q_PROPERTY(double duration READ duration NOTIFY editChanged)
     Q_PROPERTY(QVariantList clips READ clips NOTIFY editChanged)
+    Q_PROPERTY(QVariantList audioClips READ audioClips NOTIFY editChanged)
+    Q_PROPERTY(QVariantList audioGaps READ audioGaps NOTIFY editChanged)
+    Q_PROPERTY(bool lanesLinked READ lanesLinked NOTIFY editChanged)
+    Q_PROPERTY(int activeLane READ activeLane NOTIFY editChanged)
     Q_PROPERTY(QVariantList gaps READ gaps NOTIFY editChanged)
     Q_PROPERTY(bool hasClips READ hasClips NOTIFY editChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY editChanged)
@@ -72,9 +76,13 @@ public:
     bool hasVideo() const;
     bool hasAudio() const;
     double duration() const { return timeline_ ? timeline_->state().extent.seconds() : 0.; }
-    QVariantList clips() const;
-    QVariantList gaps() const;
-    bool hasClips() const { return timeline_&&!timeline_->state().clips.empty(); }
+    QVariantList clips() const { return clipItems(edit::Lane::Video); }
+    QVariantList audioClips() const { return clipItems(edit::Lane::Audio); }
+    QVariantList gaps() const { return gapItems(edit::Lane::Video); }
+    QVariantList audioGaps() const { return gapItems(edit::Lane::Audio); }
+    bool lanesLinked() const { return !timeline_ || timeline_->state().linked(); }
+    int activeLane() const { return timeline_ && timeline_->state().active == edit::Lane::Audio ? 1 : 0; }
+    bool hasClips() const { return timeline_ && timeline_->state().hasClips(); }
     bool dirty() const { return timeline_&&timeline_->dirty(); }
     bool canUndo() const { return timeline_&&timeline_->canUndo(); }
     bool canRedo() const { return timeline_&&timeline_->canRedo(); }
@@ -105,13 +113,14 @@ public:
     Q_INVOKABLE void step(int direction);
     Q_INVOKABLE void cut();
     Q_INVOKABLE void joinSelected();
+    Q_INVOKABLE void unlinkAudio();
     Q_INVOKABLE void setSelectedFade(const QString& clipId, bool video, bool fadeIn, double seconds);
-    Q_INVOKABLE void selectClip(int index,bool toggle=false,bool extend=false);
-    Q_INVOKABLE QVariantMap trimTarget(int index, bool left, double position) const;
-    Q_INVOKABLE void trimClip(int index, bool left, double position);
-    Q_INVOKABLE void moveClip(int index, double position);
+    Q_INVOKABLE void selectClip(int index,bool toggle=false,bool extend=false,int lane=0);
+    Q_INVOKABLE QVariantMap trimTarget(int index, bool left, double position, int lane=0) const;
+    Q_INVOKABLE void trimClip(int index, bool left, double position, int lane=0);
+    Q_INVOKABLE void moveClip(int index, double position, int lane=0);
     Q_INVOKABLE void deleteSelected();
-    Q_INVOKABLE void removeGap(int index);
+    Q_INVOKABLE void removeGap(int index, int lane=0);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void exportTo(const QUrl& destination,bool selected=false);
@@ -126,6 +135,8 @@ Q_SIGNALS:
 private:
     struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
         std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
+    QVariantList clipItems(edit::Lane) const;
+    QVariantList gapItems(edit::Lane) const;
     void edited(bool success);
     void runImport(std::stop_token stop);
     void runDecoder(bool audio, std::stop_token stop);

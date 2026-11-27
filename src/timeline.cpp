@@ -81,16 +81,16 @@ void Model::appendParts(const Clip& clip, Time offset, std::vector<Layer>& paren
     for (const auto& child : clip.children) appendParts(child, start, parents, result);
     parents.pop_back();
 }
-std::vector<Part> Model::parts() const {
+std::vector<Part> Model::parts(Lane lane) const {
     std::vector<Part> result;
     std::vector<Layer> parents;
-    for (const auto& clip : state_.clips) appendParts(clip, {}, parents, result);
+    for (const auto& clip : state_.forLane(lane)) appendParts(clip, {}, parents, result);
     return result;
 }
-std::vector<std::pair<Time,Time>> Model::gaps() const {
+std::vector<std::pair<Time,Time>> Model::gaps(Lane lane) const {
     std::vector<std::pair<Time,Time>> result;
     Time cursor;
-    for (const auto& clip:state_.clips) {
+    for (const auto& clip:state_.forLane(lane)) {
         if (cursor<clip.start) result.emplace_back(cursor,clip.start);
         cursor=end(clip);
     }
@@ -121,80 +121,177 @@ bool Model::valid(const std::vector<Clip>& clips) const {
     }
     return true;
 }
+Time Model::laneEnd(const State& state, Lane lane) const {
+    const auto& clips = state.forLane(lane);
+    return clips.empty() ? Time{} : end(clips.back());
+}
+bool Model::unlink() {
+    if (!state_.linked()) return false;
+    State candidate = state_;
+    candidate.audioClips = candidate.clips;
+    const auto reidentify = [&](const auto& visit, Clip& clip) -> void {
+        clip.id = candidate.nextId++;
+        for (auto& child : clip.children) visit(visit,child);
+    };
+    for (auto& clip : *candidate.audioClips) {
+        const auto old = clip.id;
+        reidentify(reidentify,clip);
+        if (candidate.active == Lane::Audio && candidate.selected.erase(old))
+            candidate.selected.insert(clip.id);
+        if (candidate.active == Lane::Audio && candidate.anchor == old)
+            candidate.audioAnchor = clip.id;
+    }
+    if (candidate.active == Lane::Audio) candidate.anchor.reset();
+    remember();
+    state_ = std::move(candidate);
+    return true;
+}
 void Model::append(std::vector<Time> grid) {
     State candidate = state_;
     const Time finish = candidate.extent + grid.back();
-    candidate.clips.push_back({candidate.nextId++, candidate.extent, {0, grid.size()-1}, {}, {}, grids_.size()});
+    const Range range{0,grid.size()-1};
+    candidate.clips.push_back({candidate.nextId++, candidate.extent, range, {}, {}, grids_.size()});
+    if (candidate.audioClips)
+        candidate.audioClips->push_back({candidate.nextId++, candidate.extent, range, {}, {}, grids_.size()});
     candidate.extent = finish;
-    candidate.anchor = candidate.clips.back().id;
-    candidate.selected = {*candidate.anchor};
+    const auto id = candidate.forLane(candidate.active).back().id;
+    candidate.anchor.reset();
+    candidate.audioAnchor.reset();
+    candidate.anchorFor(candidate.active) = id;
+    candidate.selected = {id};
     grids_.reserve(grids_.size() + 1);
     remember();
     grids_.push_back(std::move(grid));
     state_ = std::move(candidate);
 }
-bool Model::move(size_t index, double position) {
-    if (index >= state_.clips.size() || !std::isfinite(position) || position > 1e9) return false;
-    State candidate = state_;
-    auto& clip = candidate.clips[index];
+bool Model::move(size_t index, double position, Lane lane) {
+    const auto& clips = state_.forLane(lane);
+    if (index >= clips.size() || !std::isfinite(position) || position > 1e9) return false;
+    const auto& anchor = clips[index];
+    const auto anchorId = anchor.id;
+    const std::set<uint64_t> moving = state_.selected.contains(anchorId) ? state_.selected
+                                                                         : std::set{anchorId};
     Time target(int64_t(std::nearbyint(std::max(0., position) * 1e6)), 1000000);
-    for (const auto& other : state_.clips) {
-        if (other.id == clip.id) continue;
-        for (auto edge : {other.start, end(other)}) {
-            if (std::abs(position - edge.seconds()) < 1e-7) target = edge;
+    const auto lanes = {Lane::Video,Lane::Audio};
+    Time earliest = anchor.start;
+    std::vector<Time> movingEdges, fixedEdges{{},state_.extent};
+    for (auto side : lanes) {
+        if (side == Lane::Audio && state_.linked()) break;
+        for (const auto& clip : state_.forLane(side)) {
+            if (moving.contains(clip.id)) {
+                earliest = std::min(earliest,clip.start);
+                movingEdges.push_back(clip.start-anchor.start);
+                movingEdges.push_back(end(clip)-anchor.start);
+            } else {
+                fixedEdges.push_back(clip.start);
+                fixedEdges.push_back(end(clip));
+            }
         }
     }
-    if (target == clip.start) return false;
-    clip.start = target;
-    candidate.anchor = clip.id;
-    candidate.selected = {clip.id};
-    std::sort(candidate.clips.begin(), candidate.clips.end(), [](const Clip& a, const Clip& b) {
-        return a.start < b.start;
-    });
-    if (!valid(candidate.clips)) return false;
-    candidate.extent = end(candidate.clips.back());
+    // Recover the exact rational offset when the timeline snapped a group edge.
+    double closest = 1e-7;
+    for (const auto edge : fixedEdges) {
+        for (const auto offset : movingEdges) {
+            const double distance = std::abs(position+offset.seconds()-edge.seconds());
+            if (distance < closest) {
+                target = edge-offset;
+                closest = distance;
+            }
+        }
+    }
+    const Time delta = std::max(Time{}-earliest,target-anchor.start);
+    if (delta == Time{}) return false;
+
+    State candidate = state_;
+    candidate.active = lane;
+    candidate.selected = moving;
+    if (!state_.selected.contains(anchorId)) {
+        candidate.anchor.reset();
+        candidate.audioAnchor.reset();
+    }
+    candidate.anchorFor(lane) = anchorId;
+    for (auto side : lanes) {
+        if (side == Lane::Audio && candidate.linked()) break;
+        auto& laneClips = candidate.forLane(side);
+        const auto first = std::ranges::find_if(laneClips,[&](const Clip& clip) {
+            return moving.contains(clip.id);
+        });
+        if (first == laneClips.end()) continue;
+        const auto after = std::find_if(first,laneClips.end(),[&](const Clip& clip) {
+            return !moving.contains(clip.id);
+        });
+        if (std::any_of(after,laneClips.end(),[&](const Clip& clip) { return moving.contains(clip.id); }))
+            return false;
+        const auto start = first->start + delta;
+        const auto finish = end(after[-1]) + delta;
+        for (auto& clip : laneClips) {
+            if (moving.contains(clip.id)) clip.start = clip.start+delta;
+            else if (!(clip.start < start) && !(finish < end(clip))) return false;
+        }
+        std::ranges::sort(laneClips,[](const Clip& a,const Clip& b) { return a.start < b.start; });
+        if (!valid(laneClips)) return false;
+    }
+    candidate.extent = std::max(laneEnd(candidate,Lane::Video),laneEnd(candidate,Lane::Audio));
     remember();
     state_ = std::move(candidate);
     return true;
 }
 void Model::remember() { undo_.push_back(state_); redo_.clear(); }
-void Model::select(size_t index,bool toggle,bool extend) {
-    if (index>=state_.clips.size()) return;
-    const auto id=state_.clips[index].id;
-    if (extend && !state_.selected.empty()) {
-        auto anchor=std::find_if(state_.clips.begin(),state_.clips.end(),[&](const Clip& c){return c.id==state_.anchor;});
-        if (anchor==state_.clips.end()) anchor=std::find_if(state_.clips.begin(),state_.clips.end(),[&](const Clip& c){return state_.selected.contains(c.id);});
-        auto a=size_t(anchor-state_.clips.begin());
-        if (!toggle) state_.selected.clear();
-        for (size_t i=std::min(a,index);i<=std::max(a,index);++i) state_.selected.insert(state_.clips[i].id);
-        state_.anchor=state_.clips[a].id;
-    } else {
-        if (!toggle) state_.selected={id};
-        else if (state_.selected.contains(id)) state_.selected.erase(id);
-        else state_.selected.insert(id);
-        state_.anchor=id;
+void Model::select(size_t index,bool toggle,bool extend,Lane lane) {
+    const auto& clips = state_.forLane(lane);
+    if (index >= clips.size()) return;
+    state_.active = lane;
+    auto& anchor = state_.anchorFor(lane);
+    const auto id = clips[index].id;
+    if (!toggle) {
+        const auto other = lane == Lane::Video ? Lane::Audio : Lane::Video;
+        if (!state_.linked()) {
+            for (const auto& clip : state_.forLane(other)) state_.selected.erase(clip.id);
+            state_.anchorFor(other).reset();
+        }
     }
+    if (extend) {
+        auto start = std::ranges::find_if(clips,[&](const Clip& clip) {
+            return clip.id == anchor && state_.selected.contains(clip.id);
+        });
+        if (start == clips.end()) start = std::ranges::find_if(clips,[&](const Clip& clip) {
+            return state_.selected.contains(clip.id);
+        });
+        const auto first = start == clips.end() ? index : size_t(start-clips.begin());
+        if (!toggle) state_.selected.clear();
+        for (size_t i = std::min(first,index); i <= std::max(first,index); ++i) state_.selected.insert(clips[i].id);
+        anchor = clips[first].id;
+    } else {
+        if (!toggle) state_.selected = {id};
+        else if (!state_.selected.erase(id)) state_.selected.insert(id);
+        anchor = id;
+    }
+    if (!state_.linked() && !state_.selected.empty() && std::ranges::none_of(clips,[&](const Clip& clip) {
+        return state_.selected.contains(clip.id);
+    })) state_.active = lane == Lane::Video ? Lane::Audio : Lane::Video;
 }
 const Clip* Model::singleSelection() const {
     if (state_.selected.size() != 1) return nullptr;
-    const auto id = *state_.selected.begin();
-    const auto clip = std::ranges::find(state_.clips, id, &Clip::id);
-    return clip == state_.clips.end() ? nullptr : &*clip;
+    const auto& clips = state_.forLane(state_.active);
+    const auto clip = std::ranges::find(clips,*state_.selected.begin(),&Clip::id);
+    return clip == clips.end() ? nullptr : &*clip;
 }
 bool Model::canJoin() const {
     if (state_.selected.size() != 2) return false;
-    const auto first = std::ranges::find_if(state_.clips, [&](const Clip& clip) {
+    const auto& clips = state_.forLane(state_.active);
+    const auto first = std::ranges::find_if(clips, [&](const Clip& clip) {
         return state_.selected.contains(clip.id);
     });
-    if (first == state_.clips.end()) return false;
+    if (first == clips.end()) return false;
     const auto second = std::next(first);
-    return second != state_.clips.end() && state_.selected.contains(second->id)
+    return second != clips.end() && state_.selected.contains(second->id)
         && !(end(*first) < second->start);
 }
 bool Model::join() {
     if (!canJoin()) return false;
     State candidate = state_;
-    const auto first = std::ranges::find_if(candidate.clips, [&](const Clip& clip) {
+    auto& clips = candidate.forLane(candidate.active);
+    const auto first = std::ranges::find_if(clips, [&](const Clip& clip) {
         return candidate.selected.contains(clip.id);
     });
     const auto second = std::next(first);
@@ -206,10 +303,10 @@ bool Model::join() {
     joined.children.push_back(std::move(*second));
     for (auto& child : joined.children) child.start = child.start - joined.start;
     candidate.selected = {joined.id};
-    candidate.anchor = joined.id;
+    candidate.anchorFor(candidate.active) = joined.id;
     *first = std::move(joined);
-    candidate.clips.erase(second);
-    if (!valid(candidate.clips)) return false;
+    clips.erase(second);
+    if (!valid(clips)) return false;
     remember();
     state_ = std::move(candidate);
     return true;
@@ -224,7 +321,7 @@ void Model::limitFades(Clip& clip) const {
 }
 bool Model::setFades(Lane lane, std::optional<double> fadeIn, std::optional<double> fadeOut) {
     const auto* selected = singleSelection();
-    if (!selected || (fadeIn && !std::isfinite(*fadeIn)) || (fadeOut && !std::isfinite(*fadeOut))) return false;
+    if (!selected || (!state_.linked() && state_.active != lane) || (fadeIn && !std::isfinite(*fadeIn)) || (fadeOut && !std::isfinite(*fadeOut))) return false;
     const auto target = [&](double seconds) {
         const auto duration = length(*selected);
         if (seconds >= duration.seconds()) return duration;
@@ -234,9 +331,10 @@ bool Model::setFades(Lane lane, std::optional<double> fadeIn, std::optional<doub
     if (fadeIn) fades.in = target(*fadeIn);
     if (fadeOut) fades.out = target(*fadeOut);
     if (selected->fades.forLane(lane) == fades) return false;
-    const auto index = selected - state_.clips.data();
+    auto& clips = state_.forLane(lane);
+    const auto index = selected - clips.data();
     remember();
-    state_.clips[index].fades.forLane(lane) = fades;
+    clips[index].fades.forLane(lane) = fades;
     return true;
 }
 std::optional<std::pair<Clip,Clip>> Model::splitClip(const Clip& original, double position,
@@ -294,35 +392,39 @@ std::optional<std::pair<Clip,Clip>> Model::splitClip(const Clip& original, doubl
 }
 bool Model::split(double position) {
     if (!std::isfinite(position)) return false;
-    for (size_t i = 1; i < state_.clips.size(); ++i) {
-        if (position >= state_.clips[i].start.seconds() && position < end(state_.clips[i-1]).seconds())
+    const auto& clips = state_.forLane(state_.active);
+    for (size_t i = 1; i < clips.size(); ++i) {
+        if (position >= clips[i].start.seconds() && position < end(clips[i-1]).seconds())
             return false;
     }
-    for (size_t i = 0; i < state_.clips.size(); ++i) {
-        const auto& clip = state_.clips[i];
+    for (size_t i = 0; i < clips.size(); ++i) {
+        const auto& clip = clips[i];
         if (!(clip.start.seconds()<position && position<end(clip).seconds())) continue;
         State candidate = state_;
         auto halves = splitClip(clip, position, candidate.nextId);
         if (!halves) return false;
-        candidate.clips[i] = std::move(halves->first);
-        candidate.clips.insert(candidate.clips.begin()+i+1,std::move(halves->second));
-        if (!valid(candidate.clips)) return false;
-        candidate.selected = {candidate.clips[i+1].id};
-        candidate.anchor = candidate.clips[i+1].id;
+        auto& edited = candidate.forLane(candidate.active);
+        edited[i] = std::move(halves->first);
+        edited.insert(edited.begin()+i+1,std::move(halves->second));
+        if (!valid(edited)) return false;
+        for (const auto& item : clips) candidate.selected.erase(item.id);
+        candidate.selected.insert(edited[i+1].id);
+        candidate.anchorFor(candidate.active) = edited[i+1].id;
         remember();
         state_ = std::move(candidate);
         return true;
     }
     return false;
 }
-std::optional<Clip> Model::trimCandidate(size_t index, Edge side, double position) const {
-    if (index >= state_.clips.size() || !std::isfinite(position)) return std::nullopt;
-    const auto& clip = state_.clips[index];
+std::optional<Clip> Model::trimCandidate(size_t index, Edge side, double position, Lane lane) const {
+    const auto& clips = state_.forLane(lane);
+    if (index >= clips.size() || !std::isfinite(position)) return std::nullopt;
+    const auto& clip = clips[index];
     Time minimum, maximum(INT64_MAX/2);
-    if (side == Edge::Left && index && !(clip.start < end(state_.clips[index-1])))
-        minimum = end(state_.clips[index-1]);
-    if (side == Edge::Right && index+1 < state_.clips.size() && !(state_.clips[index+1].start < end(clip)))
-        maximum = state_.clips[index+1].start;
+    if (side == Edge::Left && index && !(clip.start < end(clips[index-1])))
+        minimum = end(clips[index-1]);
+    if (side == Edge::Right && index+1 < clips.size() && !(clips[index+1].start < end(clip)))
+        maximum = clips[index+1].start;
     return trimClip(clip, side, position, {minimum}, {maximum});
 }
 std::optional<Clip> Model::trimClip(Clip clip, Edge side, double position, TrimLimit minimum, TrimLimit maximum) const {
@@ -389,18 +491,24 @@ std::optional<Clip> Model::trimClip(Clip clip, Edge side, double position, TrimL
     limitFades(clip);
     return clip;
 }
-bool Model::trim(size_t index, Edge side, double position) {
-    auto clip = trimCandidate(index, side, position);
-    if (!clip || *clip == state_.clips[index]) return false;
-
+bool Model::trim(size_t index, Edge side, double position, Lane lane) {
+    auto clip = trimCandidate(index,side,position,lane);
+    if (!clip || *clip == state_.forLane(lane)[index]) return false;
     State candidate = state_;
-    candidate.clips[index] = std::move(*clip);
-    if (!valid(candidate.clips)) return false;
-    candidate.extent = end(candidate.clips.back());
-    const auto id = candidate.clips[index].id;
-    if (!candidate.selected.contains(id)) {
-        candidate.selected = {id};
-        candidate.anchor = id;
+    auto& clips = candidate.forLane(lane);
+    clips[index] = std::move(*clip);
+    if (!valid(clips)) return false;
+    candidate.extent = std::max(laneEnd(candidate,Lane::Video),laneEnd(candidate,Lane::Audio));
+    candidate.active = lane;
+    if (!candidate.linked() && state_.active != lane) {
+        const auto other = lane == Lane::Video ? Lane::Audio : Lane::Video;
+        for (const auto& item : candidate.forLane(other)) candidate.selected.erase(item.id);
+        candidate.anchorFor(other).reset();
+    }
+    if (!candidate.selected.contains(clips[index].id)) {
+        for (const auto& item : clips) candidate.selected.erase(item.id);
+        candidate.selected.insert(clips[index].id);
+        candidate.anchorFor(lane) = clips[index].id;
     }
     remember();
     state_ = std::move(candidate);
@@ -409,28 +517,69 @@ bool Model::trim(size_t index, Edge side, double position) {
 bool Model::erase() {
     if (state_.selected.empty()) return false;
     remember();
-    std::erase_if(state_.clips,[&](const Clip& clip){return state_.selected.contains(clip.id);});
-    state_.selected.clear(); state_.anchor.reset();
-    if (state_.clips.empty()) state_.extent={};
+    const auto selected = [&](const Clip& clip) { return state_.selected.contains(clip.id); };
+    std::erase_if(state_.clips,selected);
+    if (state_.audioClips) std::erase_if(*state_.audioClips,selected);
+    state_.selected.clear();
+    state_.anchor.reset();
+    state_.audioAnchor.reset();
+    if (!state_.hasClips()) state_.extent = {};
     return true;
 }
-bool Model::removeGap(size_t index) {
-    auto intervals=gaps(); if(index>=intervals.size()) return false;
-    auto [start,finish]=intervals[index]; auto amount=finish-start;
-    State candidate=state_;
-    for(auto& clip:candidate.clips) if (!(clip.start<finish)) clip.start=clip.start-amount;
-    candidate.extent=candidate.extent-amount;
-    remember(); state_=std::move(candidate); return true;
+bool Model::removeGap(size_t index, Lane lane) {
+    const auto intervals = gaps(lane);
+    if (index >= intervals.size()) return false;
+    const auto [start,finish] = intervals[index];
+    const auto amount = finish-start;
+    State candidate = state_;
+    for (auto& clip : candidate.forLane(lane)) {
+        if (!(clip.start < finish)) clip.start = clip.start-amount;
+    }
+    const auto other = lane == Lane::Video ? Lane::Audio : Lane::Video;
+    candidate.extent = candidate.linked() ? candidate.extent-amount
+        : std::max(candidate.extent-amount,laneEnd(candidate,other));
+    if (!candidate.linked() && candidate.active != lane) {
+        for (const auto& item : candidate.forLane(other)) candidate.selected.erase(item.id);
+        candidate.anchorFor(other).reset();
+    }
+    candidate.active = lane;
+    if (candidate.clips == state_.clips && candidate.audioClips == state_.audioClips
+        && candidate.extent == state_.extent) return false;
+    remember();
+    state_ = std::move(candidate);
+    return true;
+}
+void Model::restore(State state) {
+    for (auto lane : {Lane::Video,Lane::Audio}) {
+        if (lane == Lane::Audio && state.linked()) break;
+        const auto& clips = state.forLane(lane);
+        const auto selected = std::ranges::find_if(clips,[&](const Clip& clip) {
+            return state.selected.contains(clip.id);
+        });
+        auto& anchor = state.anchorFor(lane);
+        if (selected == clips.end()) anchor.reset();
+        else anchor = selected->id;
+    }
+    state_ = std::move(state);
 }
 bool Model::undo() {
-    if(undo_.empty())return false;redo_.push_back(state_);state_=undo_.back();undo_.pop_back();
-    state_.anchor.reset();for(const auto& c:state_.clips)if(state_.selected.contains(c.id)){state_.anchor=c.id;break;}return true;
+    if (undo_.empty()) return false;
+    redo_.push_back(state_);
+    restore(std::move(undo_.back()));
+    undo_.pop_back();
+    return true;
 }
 bool Model::redo() {
-    if(redo_.empty())return false;undo_.push_back(state_);state_=redo_.back();redo_.pop_back();
-    state_.anchor.reset();for(const auto& c:state_.clips)if(state_.selected.contains(c.id)){state_.anchor=c.id;break;}return true;
+    if (redo_.empty()) return false;
+    undo_.push_back(state_);
+    restore(std::move(redo_.back()));
+    redo_.pop_back();
+    return true;
 }
-bool Model::dirty() const { return state_.clips!=initial_.clips || !(state_.extent==initial_.extent); }
+bool Model::dirty() const {
+    return state_.clips != initial_.clips || state_.audioClips != initial_.audioClips
+        || !(state_.extent == initial_.extent);
+}
 double Model::snap(double position) const {
     position=std::clamp(position,0.,state_.extent.seconds());
     std::optional<double> occupied;
@@ -455,7 +604,7 @@ double Model::snap(double position) const {
     return position;
 }
 double Model::step(double position,int direction) const {
-    if(state_.clips.empty())return 0.;
+    if (!state_.hasClips()) return 0.;
     position=snap(position);
     std::optional<double> candidate;
     auto choose=[&](double stamp) {
@@ -495,9 +644,17 @@ double Model::step(double position,int direction) const {
 }
 std::optional<std::pair<double,double>> Model::selectionWindow() const {
     std::optional<std::pair<double,double>> result;
-    for(const auto& clip:state_.clips) if(state_.selected.contains(clip.id)) {
-        if(!result)result={{clip.start.seconds(),end(clip).seconds()}};
-        else result->second=end(clip).seconds();
+    for (auto lane : {Lane::Video,Lane::Audio}) {
+        if (lane == Lane::Audio && state_.linked()) break;
+        for (const auto& clip : state_.forLane(lane)) {
+            if (!state_.selected.contains(clip.id)) continue;
+            const auto start = clip.start.seconds(), finish = end(clip).seconds();
+            if (!result) result = {{start,finish}};
+            else {
+                result->first = std::min(result->first,start);
+                result->second = std::max(result->second,finish);
+            }
+        }
     }
     return result;
 }

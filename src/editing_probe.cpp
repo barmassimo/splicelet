@@ -12,14 +12,31 @@
 namespace {
 void save(const QString& path,const QByteArray& data){QFile f(path);if(!f.open(QIODevice::WriteOnly|QIODevice::NewOnly)||f.write(data)!=data.size())throw std::runtime_error("Cannot write probe evidence.");}
 QJsonArray ranges(const std::vector<edit::Range>& data){QJsonArray a;for(auto r:data)a.append(QJsonArray{double(r.first),double(r.end)});return a;}
+QJsonArray clipState(const edit::Model& model,edit::Lane lane) {
+    QJsonArray clips;
+    for (const auto& c : model.state().forLane(lane))
+        clips.append(QJsonObject{{"id",double(c.id)},{"start",c.start.seconds()},{"end",model.end(c).seconds()},
+            {"source",double(c.source)},{"first",double(c.range.first)},{"last",double(c.range.end)},
+            {"left",ranges(c.leftReserve)},{"right",ranges(c.rightReserve)}});
+    return clips;
+}
+QJsonArray gapState(const edit::Model& model,edit::Lane lane) {
+    QJsonArray gaps;
+    for (auto [a,b] : model.gaps(lane)) gaps.append(QJsonArray{a.seconds(),b.seconds()});
+    return gaps;
+}
 QJsonObject snapshot(const edit::Model& model) {
-    QJsonArray clips,selected,gaps;
-    for(auto& c:model.state().clips)clips.append(QJsonObject{{"id",double(c.id)},{"start",c.start.seconds()},{"end",model.end(c).seconds()},
-        {"source",double(c.source)},{"first",double(c.range.first)},{"last",double(c.range.end)},{"left",ranges(c.leftReserve)},{"right",ranges(c.rightReserve)}});
-    for(auto id:model.state().selected)selected.append(double(id));
-    for(auto [a,b]:model.gaps())gaps.append(QJsonArray{a.seconds(),b.seconds()});
-    return {{"clips",clips},{"selected",selected},{"gaps",gaps},{"duration",model.state().extent.seconds()},
+    QJsonArray selected;
+    for (auto id : model.state().selected) selected.append(double(id));
+    QJsonObject state{{"clips",clipState(model,edit::Lane::Video)},{"selected",selected},
+        {"gaps",gapState(model,edit::Lane::Video)},{"duration",model.state().extent.seconds()},
         {"nextId",double(model.state().nextId)},{"canUndo",model.canUndo()},{"canRedo",model.canRedo()},{"dirty",model.dirty()}};
+    if (!model.state().linked()) {
+        state["audioClips"] = clipState(model,edit::Lane::Audio);
+        state["audioGaps"] = gapState(model,edit::Lane::Audio);
+        state["activeLane"] = model.state().active == edit::Lane::Audio ? "audio" : "video";
+    }
+    return state;
 }
 }
 int editingSelfTest() {
@@ -38,26 +55,28 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
     edit::Model model(*source);QJsonArray states;states.append(snapshot(model));
     for(auto value:settings["operations"].toArray()) {
         auto op=value.toObject();QString name=op["op"].toString();
+        const auto lane = op["lane"].toString() == "audio" ? edit::Lane::Audio : edit::Lane::Video;
         if(name=="append") {
             auto added = std::make_shared<media::Index>(media::inspect(op["path"].toString().toStdString(),[]{return false;}));
             edit::Model prepared(*added);
             model.append(prepared.takeGrid());
             sources.push_back(std::move(added));
         }
+        else if (name == "unlink") model.unlink();
         else if (name == "join") model.join();
         else if (name == "fade") {
-            const auto lane = op["lane"].toString();
-            if (lane != "audio") model.setFades(edit::Lane::Video,op["in"].toDouble(),op["out"].toDouble());
-            if (lane != "video") model.setFades(edit::Lane::Audio,op["in"].toDouble(),op["out"].toDouble());
+            const auto target = op["lane"].toString();
+            if (target != "audio") model.setFades(edit::Lane::Video,op["in"].toDouble(),op["out"].toDouble());
+            if (target != "video") model.setFades(edit::Lane::Audio,op["in"].toDouble(),op["out"].toDouble());
         }
-        else if(name=="move")model.move(size_t(op["index"].toInt()),op["position"].toDouble());
+        else if(name=="move")model.move(size_t(op["index"].toInt()),op["position"].toDouble(),lane);
         else if(name=="split")model.split(op["position"].toDouble());
         else if(name=="trim")model.trim(size_t(op["index"].toInt()),
-            op["side"].toString()=="left"?edit::Edge::Left:edit::Edge::Right,op["position"].toDouble());
-        else if(name=="select")model.select(size_t(op["index"].toInt()),op["toggle"].toBool(),op["extend"].toBool());
-        else if(name=="delete")model.erase();else if(name=="gap")model.removeGap(size_t(op["index"].toInt()));
+            op["side"].toString()=="left"?edit::Edge::Left:edit::Edge::Right,op["position"].toDouble(),lane);
+        else if(name=="select")model.select(size_t(op["index"].toInt()),op["toggle"].toBool(),op["extend"].toBool(),lane);
+        else if(name=="delete")model.erase();else if(name=="gap")model.removeGap(size_t(op["index"].toInt()),lane);
         else if(name=="undo")model.undo();else if(name=="redo")model.redo();
-        else throw std::runtime_error("Unknown edit probe operation.");
+        else throw std::runtime_error("Unknown edit probe operation: " + name.toStdString());
         states.append(snapshot(model));
     }
     QJsonArray frames,exports,navigation;
@@ -85,14 +104,17 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
         const auto publishAudio = [&](std::vector<float>&& samples) {
             auto size=qint64(samples.size()*4);if(pcm.write(reinterpret_cast<const char*>(samples.data()),size)!=size)throw std::runtime_error("PCM probe write failed.");return true;
         };
-        if (sources.size() > 1 || montage::composed(parts,edit::Lane::Audio)) montage::compositeAudio(sources,parts,duration,0,duration,cancel,publishAudio);
-        else montage::audio(*source,parts,duration,0,duration,cancel,publishAudio);
+        const auto audio = model.parts(edit::Lane::Audio);
+        if (sources.size() > 1 || montage::composed(audio,edit::Lane::Audio))
+            montage::compositeAudio(sources,audio,duration,0,duration,cancel,publishAudio);
+        else montage::audio(*source,audio,duration,0,duration,cancel,publishAudio);
     }
     for(auto value:settings["exports"].toArray()) {
         auto options=value.toObject();double start=0,end=model.state().extent.seconds();
         if(options["selected"].toBool()) {auto window=model.selectionWindow();if(!window)throw std::runtime_error("No selected interval.");start=window->first;end=window->second;}
         if(options.contains("start"))start=options["start"].toDouble();if(options.contains("end"))end=options["end"].toDouble();
         exporting::Spec spec{source,model.parts(),model.state().extent.seconds(),start,end,sources};
+        if (!model.state().linked()) spec.audioParts = model.parts(edit::Lane::Audio);
         QString name=QFileInfo(options["name"].toString("export.mp4")).fileName(),dest=output+"/"+name;
         if(options["destination"].isString())dest=options["destination"].toString();
         std::atomic<bool> cancel{false};std::mutex lock;bool raced=false,snapshotEdited=false;

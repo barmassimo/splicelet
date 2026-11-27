@@ -59,6 +59,20 @@ struct State {
     std::optional<uint64_t> anchor;
     Time extent;
     uint64_t nextId = 1;
+    std::optional<std::vector<Clip>> audioClips;
+    Lane active = Lane::Video;
+    std::optional<uint64_t> audioAnchor;
+    bool linked() const { return !audioClips; }
+    const std::vector<Clip>& forLane(Lane lane) const {
+        return audioClips && lane == Lane::Audio ? *audioClips : clips;
+    }
+    std::vector<Clip>& forLane(Lane lane) {
+        return audioClips && lane == Lane::Audio ? *audioClips : clips;
+    }
+    std::optional<uint64_t>& anchorFor(Lane lane) {
+        return audioClips && lane == Lane::Audio ? audioAnchor : anchor;
+    }
+    bool hasClips() const { return !clips.empty() || (audioClips && !audioClips->empty()); }
 };
 class Model {
 public:
@@ -67,21 +81,22 @@ public:
     const std::vector<Time>& edges(const Clip& c) const { return grids_.at(c.source); }
     std::vector<Time> takeGrid() { return std::move(grids_.front()); }
     void append(std::vector<Time> grid);
-    bool move(size_t index, double position);
+    bool unlink();
+    bool move(size_t index, double position, Lane lane = Lane::Video);
     Time length(const Clip& c) const;
     Time end(const Clip& c) const { return c.start + length(c); }
-    std::vector<Part> parts() const;
-    std::vector<std::pair<Time,Time>> gaps() const;
-    void select(size_t index, bool toggle = false, bool extend = false);
+    std::vector<Part> parts(Lane lane = Lane::Video) const;
+    std::vector<std::pair<Time,Time>> gaps(Lane lane = Lane::Video) const;
+    void select(size_t index, bool toggle = false, bool extend = false, Lane lane = Lane::Video);
     bool split(double position);
     bool canJoin() const;
     bool join();
     const Clip* singleSelection() const;
     bool setFades(Lane lane, std::optional<double> fadeIn, std::optional<double> fadeOut);
-    std::optional<Clip> trimCandidate(size_t index, Edge side, double position) const;
-    bool trim(size_t index, Edge side, double position);
+    std::optional<Clip> trimCandidate(size_t index, Edge side, double position, Lane lane = Lane::Video) const;
+    bool trim(size_t index, Edge side, double position, Lane lane = Lane::Video);
     bool erase();
-    bool removeGap(size_t index);
+    bool removeGap(size_t index, Lane lane = Lane::Video);
     bool undo();
     bool redo();
     bool canUndo() const { return !undo_.empty(); }
@@ -96,6 +111,8 @@ private:
     struct TrimLimit { Time time; bool exclusive = false; };
     std::optional<Clip> trimClip(Clip, Edge, double position, TrimLimit minimum, TrimLimit maximum) const;
     void limitFades(Clip&) const;
+    Time laneEnd(const State&, Lane) const;
+    void restore(State state);
     void remember();
     bool valid(const std::vector<Clip>& clips) const;
     std::vector<std::vector<Time>> grids_;

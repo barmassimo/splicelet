@@ -59,9 +59,11 @@ QString graph(const Spec& spec,const std::vector<edit::Part>& parts) {
     return result+QString(",trim=start=%1:end=%2,setpts=PTS-%1/TB").arg(number(spec.start)).arg(number(spec.end));
 }
 bool composite(const Spec& spec, edit::Lane lane) {
-    return spec.sources.size() > 1 || montage::composed(spec.parts,lane);
+    return spec.sources.size() > 1 || montage::composed(spec.partsFor(lane),lane);
 }
 bool hasAudio(const Spec& spec) {
+    if (spec.audioParts)
+        return std::ranges::any_of(spec.sources,[](const auto& source) { return source->audio; });
     return spec.sources.size() > 1 ? std::ranges::any_of(spec.parts,[&](const auto& part) {
         return spec.sources.at(part.source)->audio;
     }) : spec.source->audio;
@@ -214,9 +216,9 @@ QStringList command(const Spec& spec,const QString& executable,const QString& pc
         }
         args<<"-i"<<QString::fromStdString(s.path);
     }
-    if(s.audio)args<<"-f"<<"f32le"<<"-ar"<<"48000"<<"-ac"<<"2"<<"-i"<<pcm;
+    if(hasAudio(spec))args<<"-f"<<"f32le"<<"-ar"<<"48000"<<"-ac"<<"2"<<"-i"<<pcm;
     args<<"-filter_complex"<<graph(spec,parts)+"[v]"<<"-map"<<"[v]";
-    if(s.audio)args<<"-map"<<QString("%1:a:0").arg(count)<<"-c:a"<<"aac"<<"-b:a"<<"320k";
+    if(hasAudio(spec))args<<"-map"<<QString("%1:a:0").arg(count)<<"-c:a"<<"aac"<<"-b:a"<<"320k";
     else args<<"-an";
     args<<"-c:v"<<"libx264"<<"-preset"<<"veryfast"<<"-crf"<<"18"<<"-pix_fmt"<<"yuv420p"<<"-threads"<<"4"
         <<"-fps_mode"<<"vfr"<<"-enc_time_base:v"<<QString("1:%1").arg(s.video?s.videoTimeBase.den:s.audioRate)
@@ -227,7 +229,7 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
     std::mutex& finalizeLock,const Progress& progress) {
     QString directory,parent;Result result;
     try {
-        if(!spec.source||spec.parts.empty()||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
+        if(!spec.source||(spec.parts.empty()&&spec.partsFor(edit::Lane::Audio).empty())||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
         if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
         QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
         for (const auto& source : spec.sources)
@@ -255,9 +257,9 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
                 return !cancelled.load();
             };
             if (composite(spec,edit::Lane::Audio))
-                montage::compositeAudio(spec.sources,spec.parts,spec.duration,spec.start,spec.end,stale,write);
+                montage::compositeAudio(spec.sources,spec.partsFor(edit::Lane::Audio),spec.duration,spec.start,spec.end,stale,write);
             else
-                montage::audio(*spec.source,spec.parts,spec.duration,spec.start,spec.end,stale,write);
+                montage::audio(*spec.source,spec.partsFor(edit::Lane::Audio),spec.duration,spec.start,spec.end,stale,write);
             if(!file.flush())error("Cannot flush temporary PCM.");
         }
         if(!cancelled) {

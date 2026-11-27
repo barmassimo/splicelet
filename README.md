@@ -3,8 +3,8 @@
 A Windows prototype of Splicelet using C++20 and Qt Quick/QML. Import local
 sources, split, trim and move clips, and overlap two clips for an automatic audio
 and video crossfade. Join clips and apply fades over the whole result. Export
-MP4 from the linked timeline. The Python editor
-remains the reference application.
+MP4 from linked or independently edited audio and video lanes. The Python
+editor remains the reference application.
 
 ## Build and launch
 

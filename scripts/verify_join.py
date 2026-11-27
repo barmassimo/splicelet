@@ -200,12 +200,104 @@ def main():
     assert moved["states"][-1]["gaps"] == [[0, 1]]
     assert moved_pcm == bytes(SAMPLE_RATE*8)+internal_pcm
 
+    unlink = {"op": "unlink"}
+
+    def select(index, lane, **options):
+        return {"op": "select", "index": index, "lane": lane, **options}
+
+    def move(index, lane, position):
+        return {"op": "move", "index": index, "lane": lane, "position": position}
+
+    def bounds(state, name):
+        return [(clip["start"], clip["end"]) for clip in state[name]]
+
+    unlinked, unlinked_pcm = probe("unlinked", [add_second, unlink, undo, redo],
+                                    [{"name": "unlinked.mp4"}])
+    state = unlinked["states"][-1]
+    assert bounds(state, "audioClips") == bounds(state, "clips") == [(0, 4), (4, 8)]
+    assert not ({c["id"] for c in state["clips"]} & {c["id"] for c in state["audioClips"]})
+    assert "audioClips" not in unlinked["states"][-2]
+    assert unlinked["frames"] == original["frames"] and unlinked_pcm == original_pcm
+    assert (output/"unlinked/unlinked.mp4").read_bytes() == (output/"touching/original.mp4").read_bytes()
+    joined_unlinked, joined_unlinked_pcm = probe("unlinked-compound", [*overlap, *select_pair, join, fade, unlink])
+    joined_linked, joined_linked_pcm = probe("linked-compound", [*overlap, *select_pair, join, fade])
+    assert joined_unlinked["frames"] == joined_linked["frames"] and joined_unlinked_pcm == joined_linked_pcm
+
+    audio_join, audio_join_pcm = probe("audio-join", [
+        add_second, unlink, select(0, "audio"), select(1, "audio", extend=True), join,
+        {"op": "fade", "lane": "video", "in": 4},
+        {"op": "fade", "lane": "audio", "in": 6},
+    ])
+    states = audio_join["states"]
+    assert bounds(states[-1], "audioClips") == [(0, 8)] and bounds(states[-1], "clips") == [(0, 4), (4, 8)]
+    assert states[-3] == states[-2] and audio_join["frames"] == original["frames"]
+    assert_close(sample(audio_join_pcm, 5), sample(original_pcm, 5)*5/6)
+
+    audio_move, audio_move_pcm = probe("audio-overlap", [
+        add_second, unlink, move(1, "audio", 2),
+        {"op": "gap", "lane": "audio", "index": 0},
+    ], [{"name": "both.mp4"}])
+    assert audio_move["states"][-1] == audio_move["states"][-2]
+    assert audio_move["states"][-1]["audioGaps"] == [[6, 8]]
+    assert audio_move["frames"] == original["frames"]
+    assert_close(sample(audio_move_pcm, 3), .375)
+    assert_close(sample(audio_move_pcm, 7), 0)
+    assert_close(sample(exported_pcm(output/"audio-overlap/both.mp4"), 3), .375, .03)
+
+    video_move, video_move_pcm = probe("video-overlap", [
+        add_second, unlink, move(1, "video", 2), select(1, "audio"),
+    ], [{"name": "selected.mp4", "selected": True}])
+    assert video_move_pcm == original_pcm
+    assert_pixel(pixel(video_move, 7), [0, 0, 0])
+    selected_pcm = exported_pcm(output/"video-overlap/selected.mp4")
+    assert_close(sample(selected_pcm, 1), sample(original_pcm, 5), .03)
+    assert len(selected_pcm) // 8 in range(4*SAMPLE_RATE, 4*SAMPLE_RATE+2048)
+
+    for remaining in ("video", "audio"):
+        removed = "audio" if remaining == "video" else "video"
+        result, pcm = probe("empty-"+removed, [
+            unlink, select(0, removed), {"op": "delete"}, select(0, remaining),
+        ], [{"name": "selected.mp4", "selected": True}])
+        export = output/f"empty-{removed}/selected.mp4"
+        assert result["states"][-1]["duration"] == 4
+        assert_pixel(exported_first_pixel(export), [0, 0, 0] if removed == "video" else pixel(original, 0), 6)
+        assert_close(sample(pcm, 1), 0 if removed == "audio" else .25)
+        assert_close(sample(exported_pcm(export), 1), 0 if removed == "audio" else .25, .025)
+
+    mixed, _ = probe("mixed-selection", [
+        add_second, unlink, move(0, "audio", 1), select(0, "video"),
+        select(0, "audio", toggle=True), move(0, "video", 3), move(0, "video", .5),
+        undo, redo, {"op": "delete"},
+    ], render=False)
+    states = mixed["states"]
+    assert states[6] == states[5]
+    assert len(states[7]["selected"]) == 2
+    assert bounds(states[7], "clips") == [(.5, 4.5), (4, 8)]
+    assert bounds(states[7], "audioClips") == [(1.5, 5.5), (4, 8)]
+    assert bounds(states[8], "clips") == bounds(states[5], "clips")
+    assert bounds(states[9], "audioClips") == bounds(states[7], "audioClips")
+    assert bounds(states[10], "clips") == bounds(states[10], "audioClips") == [(4, 8)]
+
+    audio_edits, _ = probe("audio-edits", [
+        add_second, unlink, select(0, "audio"), {"op": "split", "position": 2},
+        {"op": "trim", "lane": "audio", "index": 1, "side": "right", "position": 3},
+        {"op": "gap", "lane": "audio", "index": 0}, add_third,
+    ], render=False)
+    states = audio_edits["states"]
+    assert bounds(states[5], "audioClips") == [(0, 2), (2, 3), (4, 8)]
+    assert bounds(states[6], "audioClips") == [(0, 2), (2, 3), (3, 7)]
+    assert bounds(states[6], "clips") == [(0, 4), (4, 8)] and states[6]["duration"] == 8
+    assert bounds(states[7], "audioClips")[-1] == bounds(states[7], "clips")[-1] == (8, 16)
+
     assert all(hashlib.sha256(path.read_bytes()).digest() == digest
                for path, digest in original_hashes.items())
     run([exe, "--smoke-test", "--join-smoke", "--muted", "--output", output/"gui", first, third],
         output/"gui.log")
     assert json.loads((output/"gui/report.json").read_text(encoding="utf-8"))["passed"]
-    print("Join, nested crossfades, fades, export and GUI PASS", flush=True)
+    run([exe, "--smoke-test", "--unlink-smoke", "--muted", "--output", output/"unlink-gui", first],
+        output/"unlink-gui.log")
+    assert json.loads((output/"unlink-gui/report.json").read_text(encoding="utf-8"))["passed"]
+    print("Join, independent lanes, nested crossfades, fades, export and GUI PASS", flush=True)
 
 
 if __name__ == "__main__":

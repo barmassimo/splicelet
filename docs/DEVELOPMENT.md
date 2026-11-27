@@ -88,7 +88,10 @@ subjective listening still need manual verification.
 RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade
 across a seam, an external crossfade through an internal one, partial export,
 movement, trim, split and Undo/Redo. The QML smoke exercises the Join shortcut
-and separate audio and video fade fields in Properties. The maintained suite writes generated fixture media and caches to
+and separate audio and video fade fields in Properties. It also checks Unlink
+and lane-specific split in QML, equivalent playback/MP4 immediately after
+unlinking, mixed-lane moves and Undo, independent crossfades, and export with
+one empty lane. The maintained suite writes generated fixture media and caches to
 the C++ checkout.
 
 The final muted smoke uses the actual QML window and checks source import,
