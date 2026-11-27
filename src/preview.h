@@ -43,6 +43,8 @@ class Preview final : public QObject {
     Q_PROPERTY(bool dirty READ dirty NOTIFY editChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY editChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY editChanged)
+    Q_PROPERTY(bool canJoin READ canJoin NOTIFY editChanged)
+    Q_PROPERTY(QVariantMap selectedFades READ selectedFades NOTIFY editChanged)
     Q_PROPERTY(int selectionCount READ selectionCount NOTIFY editChanged)
     Q_PROPERTY(bool exporting READ isExporting NOTIFY exportChanged)
     Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
@@ -55,6 +57,7 @@ class Preview final : public QObject {
     Q_PROPERTY(double displayAspect READ displayAspect NOTIFY changed)
     Q_PROPERTY(int frameRevision READ frameRevision NOTIFY frameChanged)
     Q_PROPERTY(QString sourceName READ sourceName NOTIFY changed)
+    Q_PROPERTY(QStringList sourceNames READ sourceNames NOTIFY changed)
     Q_PROPERTY(QString mediaDetails READ mediaDetails NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
@@ -66,8 +69,8 @@ public:
     bool busy() const { return importing_ || buffering_; }
     bool importing() const { return importing_; }
     bool playing() const { return playing_; }
-    bool hasVideo() const { return source_ && source_->video; }
-    bool hasAudio() const { return source_ && source_->audio; }
+    bool hasVideo() const;
+    bool hasAudio() const;
     double duration() const { return timeline_ ? timeline_->state().extent.seconds() : 0.; }
     QVariantList clips() const;
     QVariantList gaps() const;
@@ -76,6 +79,8 @@ public:
     bool canUndo() const { return timeline_&&timeline_->canUndo(); }
     bool canRedo() const { return timeline_&&timeline_->canRedo(); }
     int selectionCount() const { return timeline_?int(timeline_->state().selected.size()):0; }
+    bool canJoin() const { return timeline_ && timeline_->canJoin(); }
+    QVariantMap selectedFades() const;
     bool isExporting() const {return exporting_;}
     double exportProgress() const {return exportProgress_;}
     QString exportStatus() const {return exportStatus_;}
@@ -87,6 +92,7 @@ public:
     double displayAspect() const;
     int frameRevision() const { return revision_; }
     QString sourceName() const;
+    QStringList sourceNames() const;
     QString mediaDetails() const;
     QString status() const { return status_; }
     QString audioStatus() const { return audioStatus_; }
@@ -98,7 +104,12 @@ public:
     Q_INVOKABLE void seek(double position);
     Q_INVOKABLE void step(int direction);
     Q_INVOKABLE void cut();
+    Q_INVOKABLE void joinSelected();
+    Q_INVOKABLE void setSelectedFade(const QString& clipId, bool video, bool fadeIn, double seconds);
     Q_INVOKABLE void selectClip(int index,bool toggle=false,bool extend=false);
+    Q_INVOKABLE QVariantMap trimTarget(int index, bool left, double position) const;
+    Q_INVOKABLE void trimClip(int index, bool left, double position);
+    Q_INVOKABLE void moveClip(int index, double position);
     Q_INVOKABLE void deleteSelected();
     Q_INVOKABLE void removeGap(int index);
     Q_INVOKABLE void undo();
@@ -114,7 +125,7 @@ Q_SIGNALS:
     void exportChanged();
 private:
     struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
-        std::shared_ptr<const std::vector<edit::Part>> parts; double duration; };
+        std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
     void edited(bool success);
     void runImport(std::stop_token stop);
     void runDecoder(bool audio, std::stop_token stop);
@@ -126,11 +137,12 @@ private:
     void setupSink();
     FrameProvider* provider_;
     bool muted_, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
-    bool int16_ = false;
+    bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;
     int revision_ = 0;
     QString status_ = "Import a source to begin.", audioStatus_;
     std::shared_ptr<const media::Index> source_;
+    montage::Sources sources_;
     std::shared_ptr<edit::Model> timeline_;
     std::jthread exportThread_;
     std::atomic<bool> exportCancelled_{false};

@@ -1,8 +1,9 @@
 # Editing prototype
 
-Import one local video/audio file with **Ctrl+I**, **Import media**, or a file
-drop. A new successful import replaces the preview source. Indexing is
-cancellable; failed or cancelled imports retain the previous source.
+Import a local video/audio file with **Ctrl+I**, **Import media**, or a file
+drop. Each successful import appends a linked clip at the end of the timeline.
+Indexing is cancellable. An import that fails or is cancelled keeps the current
+timeline.
 
 | Action | Control |
 |---|---|
@@ -29,6 +30,29 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
 - **C**, or **Edit > Split**, divides before the current source frame/block.
   It becomes the first of the right clip, which is selected. Boundaries and
   empty gaps cannot be split.
+- Drag either edge of a clip to trim or extend it on both lanes. The outline
+  shows the resulting interval before you release. Edges align to source frames
+  or audio blocks and stop at the project start or an adjacent clip. Hold **Alt**
+  to bypass snapping to the playhead and nearby timeline edges.
+- Drag the body of a clip to move it on both lanes. Overlap the end of one clip
+  with the beginning of another to create a linear audio and video crossfade.
+  The highlighted intersection shows the transition. A clip cannot fully contain
+  a neighboring clip or overlap two others at the same instant. A transition
+  between joined clips can use up to eight simultaneous source ranges.
+  Split is available outside transitions.
+- Select exactly two consecutive clips that touch or partially overlap, then
+  press **J** or choose **Edit > Join**. The result is one selectable clip on
+  both lanes. Its internal crossfade stays in the preview and export. You can
+  join the result again, move it, trim its outside edges on their source grids,
+  or split it outside transitions, including at a touching join. Trimming stops
+  before the edge fragment would disappear or change an internal transition.
+- With one clip selected, **Properties** shows separate **Video** and **Audio**
+  fade-in and fade-out controls for its available streams. The sliders cover
+  0–4 seconds in 0.01-second steps. Type another duration up to the full clip
+  length and press Enter or leave the field to apply it. Fades default to 0 s (off).
+  On a joined clip, the fades span the whole result, including internal cuts
+  and crossfades. An overlap with another clip uses the entire visible overlap.
+  Fade-in and fade-out on the same stream multiply where they overlap.
 - **Delete** removes selected clips and leaves their time empty. Other clips
   remain in place. Removing the last clip clears the timeline duration.
 - Hover a gap and click **×** to remove it explicitly. Later clips move left
@@ -36,8 +60,7 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
 - **Ctrl+Z** undoes an edit; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
 
 Editing retains the current playback/paused state when clips remain. Changes
-are session-only: importing another source or closing prompts before discarding
-edits. Undo back to the initial montage clears the unsaved marker. Export does
+are session-only. Closing prompts before discarding timeline edits. Undo back to the initial montage clears the unsaved marker. Export does
 not save an editable project.
 
 ## Export
@@ -50,7 +73,8 @@ required. The suggested name is `<source>_exported.mp4`.
 Export produces a new MP4 using H.264 CRF 18 / veryfast / yuv420p and, when audio
 is present, stereo 48 kHz AAC at 320 kbit/s. Missing video becomes black; gaps
 contain black/silence. Existing destinations and source aliases are rejected.
-The output folder must have room for temporary float PCM and the rendered MP4.
+The output folder must have room for temporary float PCM, lossless video for
+processed spans and the rendered MP4.
 
 Progress and **Cancel export** appear below the timeline. Later edits do not
 affect an export already started. Closing during export asks for confirmation
@@ -58,9 +82,8 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-There is no trimming, moving, joining, duplication, independent lanes, multiple
-sources, waveform/thumbnail generation, effects, normalization or project
-loading/saving yet. Theme and volume reset on restart. Use the existing launcher;
+Duplication, independent lanes, waveforms,
+thumbnails, normalization and project loading/saving are outside this prototype. Theme and volume reset on restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

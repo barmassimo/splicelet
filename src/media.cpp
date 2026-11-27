@@ -275,6 +275,7 @@ void video(const Index& source, double position, bool playing, Cancel cancelled,
     const double target = framePosition(source, position);
     seek(input, reader, decimalTimestamp(target + source.origin,tb));
     struct Scale { SwsContext* p = nullptr; ~Scale() { sws_freeContext(p); } } scale;
+    std::vector<uint8_t> paddedRgb;
     try {
         decode(input, reader, [&](AVFrame* frame) {
             if (cancelled()) throw Stop{};
@@ -293,9 +294,19 @@ void video(const Index& source, double position, bool playing, Cancel cancelled,
             scale.p = sws_getCachedContext(scale.p, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
                 frame->width, frame->height, AV_PIX_FMT_RGB24, SWS_BICUBIC, nullptr, nullptr, nullptr);
             if (!scale.p) throw std::runtime_error("Cannot create RGB converter.");
-            uint8_t* dest[] = {result.rgb.data(), nullptr, nullptr, nullptr};
-            int stride[] = {frame->width * 3, 0, 0, 0};
+            constexpr int alignment = 64;
+            const int packedStride = frame->width * 3;
+            const int alignedStride = (packedStride + alignment - 1) & -alignment;
+            if (alignedStride != packedStride) paddedRgb.resize(size_t(alignedStride)*frame->height+alignment);
+            uint8_t* dest[] = {alignedStride == packedStride ? result.rgb.data() : paddedRgb.data(), nullptr, nullptr, nullptr};
+            int stride[] = {alignedStride, 0, 0, 0};
             check(sws_scale(scale.p, frame->data, frame->linesize, 0, frame->height, dest, stride), "Convert RGB");
+            // The SIMD RGB converter may leave the right edge unwritten when rows are packed.
+            if (alignedStride != packedStride) {
+                for (int row = 0; row < frame->height; ++row)
+                    std::copy_n(paddedRgb.data()+size_t(row)*alignedStride,packedStride,
+                                result.rgb.data()+size_t(row)*packedStride);
+            }
             if (!publish(std::move(result)) || !playing) throw Stop{};
         });
     } catch (const Stop&) {}

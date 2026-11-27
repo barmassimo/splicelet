@@ -157,8 +157,9 @@ def main():
     output = args.output or ROOT/'artifacts'/('verification-'+time.strftime('%Y%m%d-%H%M%S'))
     output.mkdir(parents=True, exist_ok=False)
     sys.path.insert(0, str(reference/'scripts'))
-    from test_fixture import ensure_fixture
-    fixture = ensure_fixture()
+    import test_fixture
+    test_fixture.ROOT = ROOT
+    fixture = test_fixture.ensure_fixture()
     ffmpeg = reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
     exe = ROOT/'artifacts/build/Release/splicelet-cpp.exe'
     fixtures = output/'fixtures'

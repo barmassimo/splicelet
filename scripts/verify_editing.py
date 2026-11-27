@@ -4,6 +4,7 @@ import argparse
 from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -39,6 +40,7 @@ def main():
     codec=['-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-g','60','-bf','2','-threads','4']
     av_path=fixtures/'av.mkv';vfr=fixtures/'vfr.mkv';mono=fixtures/'mono.m4a';video_only=fixtures/'video.mkv'
     offset=fixtures/'offset.mkv'
+    alternate=fixtures/'alternate.mov'
     ntsc=fixtures/'ntsc.mp4'
     generate(ffmpeg,av_path,video+audio,codec+['-c:a','pcm_s24le'])
     generate(ffmpeg,vfr,video+audio,['-vf',r'setpts=PTS+gte(N\,30)/TB','-fps_mode','passthrough',*codec,'-c:a','pcm_s24le'])
@@ -48,14 +50,32 @@ def main():
              ['-vf','setpts=PTS+1.375/TB','-af','asetpts=PTS+1.375/TB',*codec,'-c:a','pcm_s24le'])
     generate(ffmpeg,ntsc,['-f','lavfi','-i','testsrc2=size=320x180:rate=30000/1001:duration=4',
                          '-f','lavfi','-i','sine=frequency=997:sample_rate=44100:duration=4'],codec+['-c:a','aac','-b:a','192k'])
+    generate(ffmpeg,alternate,['-f','lavfi','-i','testsrc2=size=180x240:rate=25:duration=3',
+        '-f','lavfi','-i','sine=frequency=997:sample_rate=44100:duration=3'],
+        ['-c:v','mpeg4','-q:v','3','-c:a','pcm_s16le'])
     alias=fixtures/'source-alias.mp4';os.link(av_path,alias)
     initial_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.iterdir()}
     split=lambda pos:{'op':'split','position':pos}
+    trim=lambda index,side,pos:{'op':'trim','index':index,'side':side,'position':pos}
     select=lambda index,**kw:{'op':'select','index':index,**kw}
     delete={'op':'delete'};gap={'op':'gap','index':0};undo={'op':'undo'};redo={'op':'redo'}
+    append=lambda path:{'op':'append','path':str(path)}
+    move=lambda index,pos:{'op':'move','index':index,'position':pos}
     middle=[split(.7),split(1.6),select(1),delete]
     edge=[split(.5),split(3.5),select(0),delete,select(1),delete]
     cases=[
+        ('crossfade',av_path,{'composition':True,
+            'operations':[append(alternate),move(1,0),move(1,2.5),undo,redo,split(3)],
+            'exports':[{'name':'all.mp4'},{'name':'selected.mp4','selected':True},
+                       {'name':'overlap.mp4','start':2.75,'end':3.5},
+                       {'name':'outside.mp4','start':.25,'end':2.25}]}),
+        ('crossfade-vfr',vfr,{'composition':True,
+            'operations':[append(alternate),move(1,3.125),trim(1,'right',5.81)],
+            'exports':[{'name':'all.mp4'}]}),
+        ('crossfade-invalid-placement',av_path,{'composition':True,'render':False,
+            'operations':[append(alternate),move(1,.25),move(1,2.5),append(ntsc),
+                          move(2,3),move(2,4.25),split(4.75),undo,redo],
+            'exports':[]}),
         ('history',av_path,{'operations':[split(0),split(4),*middle,undo,redo,gap,undo,redo,select(0),select(1,extend=True),delete,undo,redo,undo,split(.3)],'exports':[{'name':'all.mp4'}]}),
         ('internal-gap',av_path,{'operations':middle+[select(1)],'exports':[{'name':'all.mp4'},{'name':'selected.mp4','selected':True}]}),
         ('disjoint-selection',av_path,{'operations':middle+[select(0),select(1,toggle=True)],'exports':[{'name':'selected.mp4','selected':True}]}),
@@ -64,6 +84,12 @@ def main():
         ('audio-resampled',mono,{'operations':middle+[select(1)],'exports':[{'name':'all.mp4'},{'name':'selected.mp4','selected':True}]}),
         ('offset-resampled',offset,{'operations':middle,'exports':[{'name':'all.mp4'}]}),
         ('vfr',vfr,{'operations':[split(.7),split(2.4),select(1),delete,gap],'exports':[{'name':'all.mp4'}]}),
+        ('trim-vfr',vfr,{'operations':[split(.7),split(2.4),select(1),delete,
+            trim(0,'right',1.5),trim(0,'left',.21),undo,redo,trim(0,'left',0),
+            trim(1,'right',3.18),undo,redo],'exports':[{'name':'all.mp4'},{'name':'selected.mp4','selected':True}]}),
+        ('trim-audio',mono,{'operations':[trim(0,'left',99),undo,
+            trim(0,'left',.31),trim(0,'right',2.43),trim(0,'right',3.07),undo,redo,
+            trim(0,'left',0)],'exports':[{'name':'all.mp4'}]}),
         ('one-frame',video_only,{'operations':[split(1/30),delete,gap],'exports':[{'name':'all.mp4'}]}),
         ('empty',av_path,{'operations':[delete],'exports':[{'name':'empty.mp4'}]}),
         ('selection-history',av_path,{'operations':[split(1),split(2),select(2),select(0,extend=True),split(.3),undo,select(1,extend=True)],'render':False,'exports':[]}),
@@ -77,8 +103,13 @@ def main():
     report={'passed':True,'cases':{},'limitations':['Synthetic SDR media; no perceptual listening or clean-machine distribution validation.']}
     def snapshot(tracks):
         model=tracks.video
-        return {'clips':[{'id':c.uid,'start':float(c.start),'end':float(model.end(c)),'first':c.pieces[0][0],'last':c.pieces[-1][1],
-                          'left':[list(r) for r in c.left_reserve],'right':[list(r) for r in c.right_reserve]} for c in model.clips],
+        def clip_state(c):
+            i,source=next((i,source) for i,source in enumerate(model.sources) if source.first<=c.pieces[0][0]<source.end)
+            def local(r):return [r[0]-source.first,r[1]-source.first]
+            return {'id':c.uid,'start':float(c.start),'end':float(model.end(c)),'source':i,
+                    'first':c.pieces[0][0]-source.first,'last':c.pieces[-1][1]-source.first,
+                    'left':[local(r) for r in c.left_reserve],'right':[local(r) for r in c.right_reserve]}
+        return {'clips':[clip_state(c) for c in model.clips],
                 'selected':sorted(model.selected_ids),'gaps':[[float(a),float(b)] for a,b in model.gaps()],
                 'duration':float(model.duration),'nextId':max(tracks.video.next_id,tracks.audio.next_id),
                 'canUndo':bool(tracks.undo_stack),'canRedo':bool(tracks.redo_stack)}
@@ -98,7 +129,8 @@ def main():
                 if item:
                     if video:
                         _,stamp,image=item;array=np.frombuffer(image.constBits(),dtype=np.uint8).reshape(image.height(),image.bytesPerLine())
-                        result.append({'position':stamp,'sha256':hashlib.sha256(array[:,:image.width()*3].tobytes()).hexdigest()})
+                        rgb=array[:,:image.width()*3].tobytes()
+                        result.append({'position':stamp,'sha256':hashlib.sha256(rgb).hexdigest()})
                     else:result.extend(item)
                 queued,_,eof,error=worker.status()
                 if error:raise RuntimeError(error)
@@ -125,10 +157,26 @@ def main():
             assert 'error' not in values,values.get('error')
             metadata,index=values['metadata'],values['index'];source,times=catalog_entry(str(path),metadata,index)
             tracks=Tracks(Clips(len(times),times,source.duration));tracks.video.sources=(source,);tracks.audio.sources=(source,)
+            sources=(source,)
             states=[snapshot(tracks)]
             for op in settings['operations']:
                 kind=op['op']
-                if kind=='split':tracks.split_at(op['position'])
+                if kind=='append':
+                    added={}
+                    decoding.inspect_and_index(op['path'],threading.Event(),lambda kind,data:added.__setitem__(kind,data))
+                    assert 'error' not in added,added.get('error')
+                    entry,extra=catalog_entry(op['path'],added['metadata'],added['index'],sources)
+                    sources+=entry,
+                    times+=extra
+                    for lane in (tracks.video,tracks.audio):
+                        lane.sources=sources
+                        lane.times=times
+                        lane.frame_count=len(times)
+                        lane.edges=(*times,entry.offset+entry.duration)
+                    assert tracks.insert_source(entry,float(tracks.duration))
+                elif kind=='move':tracks.move_selection(op['index'],op['position'])
+                elif kind=='split':tracks.split_at(op['position'])
+                elif kind=='trim':tracks.resize(op['index'],op['side'],op['position'])
                 elif kind=='select':tracks.select(op['index'],op.get('toggle',False),op.get('extend',False))
                 elif kind=='delete':tracks.delete_selected()
                 elif kind=='gap':tracks.remove_gap(op['index'])
@@ -144,9 +192,11 @@ def main():
                     expected=schedule[min(len(schedule)-1,max(0,current+direction))] if schedule else 0.
                     if direction<0 and position>=duration and schedule:expected=schedule[-1]
                     assert abs(nav[key]-expected)<1e-9,('Frame navigation',key,position,nav[key],expected)
+            composition=settings.get('composition',False)
             if settings.get('render',True) and duration>0:
                 job=decoding.Job(1,str(path),0,source.origin,duration,True,metadata['audio_timeline'],parts=parts,
-                                 fps=source.fps,width=source.width,height=source.height,source_times=tuple(map(float,times)),sources=(source,))
+                                 fps=source.fps,width=source.width,height=source.height,source_times=tuple(map(float,times)),sources=sources,
+                                 effects=tracks.video.effect_spans() if composition else ())
                 worker=decoding.Decoder('video');worker.request(1,job);equal(native['frames'],consume(worker,True))
                 if source.has_video and not metadata['has_audio']:
                     reference_pcm=bytes(round(duration*48000)*8)
@@ -169,15 +219,19 @@ def main():
                 if options.get('selected'):
                     selected=[c for c in tracks.video.clips if c.uid in tracks.video.selected_ids];start=float(min(c.start for c in selected));end=float(max(tracks.video.end(c) for c in selected))
                 start=options.get('start',start);end=options.get('end',end)
-                spec=ExportSpec(str(path),0,len(index['pts']),index['pts'][0],index['pts'][-1]+1,
-                    Fraction(1,source.time_base.denominator),source.origin,metadata['audio_timeline'],parts=parts,
+                base=Fraction(1,math.lcm(*(s.time_base.denominator for s in sources),*(s.offset.denominator for s in sources)))
+                pts=tuple(round((t+Fraction(str(source.origin)))/base) for t in times) if composition else tuple(index['pts'])
+                spec=ExportSpec(str(path),0,len(pts),pts[0],pts[-1]+1,
+                    base,source.origin,metadata['audio_timeline'],parts=parts,
                     timeline_start=start,timeline_end=end,audio_parts=parts,audio_effects=tracks.video.effect_spans(),video_effects=tracks.video.effect_spans(),
-                    fps=source.fps,width=source.width,height=source.height,source_pts=tuple(index['pts']),sources=(source,))
-                task=ExportTask();python_path=case/('python-'+options['name']);state,message=task._execute(spec,python_path)
+                    fps=source.fps,width=source.width,height=source.height,source_pts=pts,sources=sources)
+                task=ExportTask();python_path=case/('python-'+options['name'])
+                state,message=task._execute(spec,python_path)
                 assert state=='success',message
-                python_graph=track_video_graph(spec)[1]+'[v]';command=actual['command'];native_graph=command[command.index('-filter_complex')+1]
-                assert native_graph==python_graph,('Filter graph differs',native_graph,python_graph)
-                assert decoded(case/'native'/options['name'])==decoded(python_path),'Decoded export differs'
+                if not composition:
+                    python_graph=track_video_graph(spec)[1]+'[v]';command=actual['command'];native_graph=command[command.index('-filter_complex')+1]
+                    assert native_graph==python_graph,('Filter graph differs',native_graph,python_graph)
+                assert decoded(case/'native'/options['name'])==decoded(python_path),('Decoded export differs',options['name'])
                 export_results.append(options['name'])
             assert not list((case/'native').glob('.video-export-*')),'Temporary export directory leaked'
             result={'passed':True,'states':len(states),'matchingExports':export_results}
@@ -193,6 +247,14 @@ def main():
         report['passed'] &= gui.returncode==0 and report['gui']['passed']
         (output/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         print('GUI','PASS' if report['gui']['passed'] else 'FAIL',flush=True)
+        gui=subprocess.run([str(exe),'--smoke-test','--crossfade-smoke','--muted','--output',
+                            str(output/'crossfade-gui'),str(av_path),str(alternate)],capture_output=True,timeout=120)
+        (output/'crossfade-gui.log').write_bytes(gui.stdout+gui.stderr)
+        gui_report=output/'crossfade-gui/report.json'
+        report['crossfadeGui']=json.loads(gui_report.read_text()) if gui_report.exists() else {'passed':False,'error':'GUI did not produce a report'}
+        report['passed'] &= gui.returncode==0 and report['crossfadeGui']['passed']
+        (output/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+        print('Crossfade GUI','PASS' if report['crossfadeGui']['passed'] else 'FAIL',flush=True)
     print('Report:',output/'report.json',flush=True)
     if not report['passed']:sys.exit(1)
 

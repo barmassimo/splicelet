@@ -134,6 +134,8 @@ int main(int argc, char** argv) {
         parser.addOption({"audio-seconds","Probe PCM length.","seconds","1"});
         parser.addOption({"smoke-test","Exercise the real QML window automatically."});
         parser.addOption({"edit-smoke","Also exercise timeline editing and export (source at most 30 s)."});
+        parser.addOption({"join-smoke","Also join the overlapping clips and apply a fade in the real QML window."});
+        parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
@@ -167,7 +169,7 @@ int main(int argc, char** argv) {
                     auto finishSmoke=[&] {
                         save(folder+"/report.json",QJsonDocument(QJsonObject{{"passed",true},{"elapsedMs",double(total.elapsed())},
                             {"importMs",preview.importMs()},{"seekMs",preview.seekMs()},{"audioStatus",preview.audioStatus()},
-                            {"editing",parser.isSet("edit-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
+                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
                         smokeTimer.stop();preview.close();app.exit(0);
                     };
                     if (preview.status().startsWith("Playback failed") || preview.status().startsWith("Import failed"))
@@ -206,10 +208,85 @@ int main(int argc, char** argv) {
                         if (!preview.loaded()) throw std::runtime_error("Cancelled import discarded the source.");
                         preview.open(QUrl::fromLocalFile(folder+"/does-not-exist.mkv"));
                         if (!preview.loaded()) throw std::runtime_error("Failed import discarded the source.");
-                        if(parser.isSet("edit-smoke")) {
+                        if (parser.isSet("crossfade-smoke") || parser.isSet("join-smoke")) {
+                            if (files.size()!=2) throw std::runtime_error("Crossfade and join smoke require two files.");
+                            previous = preview.duration();
+                            preview.open(QUrl::fromLocalFile(QFileInfo(files[1]).absoluteFilePath()));
+                            phase = 30;
+                        } else if(parser.isSet("edit-smoke")) {
                             if(preview.duration()>30)throw std::runtime_error("Edit smoke requires a source at most 30 seconds long.");
                             previous=preview.duration();preview.seek(previous*.2);phase=10;
                         }else finishSmoke();
+                    } else if (phase==30&&!preview.busy()) {
+                        if (preview.clips().size()!=2 || preview.sourceNames().size()!=2)
+                            throw std::runtime_error("Second import did not append a clip.");
+                        auto* clip = findVisual(window->contentItem(),"clip_0_1");
+                        auto* timeline = findVisual(window->contentItem(),"editTimeline");
+                        if (!clip || !timeline) throw std::runtime_error("Second timeline clip is missing.");
+                        const auto press = clip->mapToScene(QPointF(clip->width()/2,clip->height()/2)).toPoint();
+                        const auto drag = press - QPoint(qRound(timeline->width()*.3*previous/preview.duration()),0);
+                        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);
+                        QTest::mouseMove(window,drag);
+                        window->grabWindow().save(folder+"/crossfade-drag.png");
+                        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,drag);
+                        phase = 31;
+                    } else if (phase==31&&!preview.busy()) {
+                        const auto incoming = preview.clips()[1].toMap()["start"].toDouble();
+                        if (incoming >= previous-.1 || incoming <= .1)
+                            throw std::runtime_error("Clip drag did not create a partial overlap.");
+                        preview.seek((incoming+previous)/2);
+                        phase = 32;
+                    } else if (phase==32&&!preview.busy()) {
+                        window->grabWindow().save(folder+"/crossfade.png");
+                        if (parser.isSet("join-smoke")) {
+                            preview.selectClip(0);
+                            preview.selectClip(1,false,true);
+                            QTest::keyClick(window,Qt::Key_J);
+                            phase = 34;
+                        } else {
+                            preview.exportTo(QUrl::fromLocalFile(folder+"/crossfade.mp4"));
+                            phase = 33;
+                        }
+                    } else if (phase==33&&!preview.isExporting()) {
+                        if (!QFileInfo::exists(folder+"/crossfade.mp4") || !preview.exportStatus().startsWith("Exported:"))
+                            throw std::runtime_error("Crossfade export failed: "+preview.exportStatus().toStdString());
+                        finishSmoke();
+                    } else if (phase==34 && !preview.busy()) {
+                        if (preview.clips().size()!=1 || preview.selectionCount()!=1)
+                            throw std::runtime_error("Join shortcut did not select a single joined clip.");
+                        auto editFade = [&](const QString& name, std::initializer_list<Qt::Key> keys) {
+                            auto* field = findVisual(window->contentItem(),name);
+                            if (!field || !field->isVisible()) throw std::runtime_error("Fade field is missing.");
+                            const auto center = field->mapToScene(QPointF(field->width()/2,field->height()/2)).toPoint();
+                            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center);
+                            QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+                            for (auto key : keys) QTest::keyClick(window,key);
+                            QTest::keyClick(window,Qt::Key_Return);
+                        };
+                        editFade("videoFadeIn",{Qt::Key_6});
+                        if (preview.selectedFades().value("audioIn").toDouble()!=0.)
+                            throw std::runtime_error("A video fade changed the audio fade.");
+                        editFade("audioFadeIn",{Qt::Key_2});
+                        editFade("audioFadeOut",{Qt::Key_0,Qt::Key_Period,Qt::Key_0,Qt::Key_1});
+                        auto* slider = findVisual(window->contentItem(),"videoFadeOutSlider");
+                        if (!slider || !slider->isVisible()) throw std::runtime_error("Fade slider is missing.");
+                        const auto press = slider->mapToScene(QPointF(slider->width()/4,slider->height()/2)).toPoint();
+                        const auto drag = slider->mapToScene(QPointF(slider->width()*.65,slider->height()/2)).toPoint();
+                        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);
+                        QTest::mouseMove(window,drag);
+                        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,drag);
+                        phase = 35;
+                    } else if (phase==35 && !preview.busy()) {
+                        window->grabWindow().save(folder+"/joined-properties.png");
+                        const auto fades = preview.selectedFades();
+                        if (fades.value("videoIn").toDouble()!=6. || fades.value("audioIn").toDouble()!=2.)
+                            throw std::runtime_error("The Properties panel did not apply independent fades.");
+                        if (fades.value("audioOut").toDouble()!=.01)
+                            throw std::runtime_error("The fade field did not accept 0.01 seconds.");
+                        if (fades.value("videoOut").toDouble()<=0.)
+                            throw std::runtime_error("The video fade slider did not commit independently.");
+                        window->grabWindow().save(folder+"/joined.png");
+                        finishSmoke();
                     } else if(phase==10&&!preview.busy()) {
                         QTest::keyClick(window,Qt::Key_C);phase=11;
                     } else if(phase==11&&!preview.busy()) {
@@ -241,6 +318,28 @@ int main(int argc, char** argv) {
                         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(QPointF(button->width()/2,button->height()/2)).toPoint());phase=17;
                     } else if(phase==17&&!preview.busy()) {
                         if(!preview.gaps().isEmpty()||preview.duration()>=previous)throw std::runtime_error("Gap removal failed.");
+                        auto* handle = findVisual(window->contentItem(), "trim_right_0_0");
+                        if (!handle) throw std::runtime_error("Timeline trim handle not found.");
+                        const auto press = handle->mapToScene(QPointF(handle->width()/2, handle->height()/2)).toPoint();
+                        const auto drag = press - QPoint(40, 0);
+                        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, press);
+                        QTest::mouseMove(window, drag);
+                        if (!preview.gaps().isEmpty()) throw std::runtime_error("Trim committed before release.");
+                        window->grabWindow().save(folder+"/trim-drag.png");
+                        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, drag);
+                        phase = 176;
+                    } else if (phase==176&&!preview.busy()) {
+                        if (preview.gaps().size()!=1) throw std::runtime_error("Trim drag did not leave a gap.");
+                        window->grabWindow().save(folder+"/trimmed.png");
+                        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+                        phase = 177;
+                    } else if (phase==177&&!preview.busy()) {
+                        if (!preview.gaps().isEmpty()) throw std::runtime_error("Undo did not restore the trimmed edge.");
+                        QTest::keyClick(window, Qt::Key_Y, Qt::ControlModifier);
+                        phase = 178;
+                    } else if (phase==178&&!preview.busy()) {
+                        if (preview.gaps().size()!=1) throw std::runtime_error("Redo did not restore the trim.");
+                        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
                         window->grabWindow().save(folder+"/edited.png");
                         QTest::keyClick(window,Qt::Key_E,Qt::ControlModifier);phaseTime.restart();phase=171;
                     } else if(phase==171&&phaseTime.elapsed()>150) {

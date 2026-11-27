@@ -1,6 +1,10 @@
 # C++ prototype development
 
 - Keep code, comments, UI and documentation in English.
+- Use the Python application as the starting specification for features,
+  shortcuts and window/panel organization. Visual styling may differ. Notify
+  the user before implementing a functional, shortcut or organizational
+  difference from the Python reference.
 - Read docs/ARCHITECTURE.md before changing component boundaries or media timing.
 - Use the existing reference checkout's dependencies and Visual Studio tools.
   Do not install globally or modify base Conda. Downloads require official SHA-256 verification.

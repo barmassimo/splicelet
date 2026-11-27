@@ -15,7 +15,7 @@ QJsonArray ranges(const std::vector<edit::Range>& data){QJsonArray a;for(auto r:
 QJsonObject snapshot(const edit::Model& model) {
     QJsonArray clips,selected,gaps;
     for(auto& c:model.state().clips)clips.append(QJsonObject{{"id",double(c.id)},{"start",c.start.seconds()},{"end",model.end(c).seconds()},
-        {"first",double(c.range.first)},{"last",double(c.range.end)},{"left",ranges(c.leftReserve)},{"right",ranges(c.rightReserve)}});
+        {"source",double(c.source)},{"first",double(c.range.first)},{"last",double(c.range.end)},{"left",ranges(c.leftReserve)},{"right",ranges(c.rightReserve)}});
     for(auto id:model.state().selected)selected.append(double(id));
     for(auto [a,b]:model.gaps())gaps.append(QJsonArray{a.seconds(),b.seconds()});
     return {{"clips",clips},{"selected",selected},{"gaps",gaps},{"duration",model.state().extent.seconds()},
@@ -34,10 +34,26 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
     QJsonParseError parse;auto doc=QJsonDocument::fromJson(script.readAll(),&parse);
     if(parse.error!=QJsonParseError::NoError||!doc.isObject())throw std::runtime_error("Invalid edit probe script.");
     auto settings=doc.object();auto source=std::make_shared<media::Index>(media::inspect(path.toStdString(),[]{return false;}));
+    montage::Sources sources{source};
     edit::Model model(*source);QJsonArray states;states.append(snapshot(model));
     for(auto value:settings["operations"].toArray()) {
         auto op=value.toObject();QString name=op["op"].toString();
-        if(name=="split")model.split(op["position"].toDouble());
+        if(name=="append") {
+            auto added = std::make_shared<media::Index>(media::inspect(op["path"].toString().toStdString(),[]{return false;}));
+            edit::Model prepared(*added);
+            model.append(prepared.takeGrid());
+            sources.push_back(std::move(added));
+        }
+        else if (name == "join") model.join();
+        else if (name == "fade") {
+            const auto lane = op["lane"].toString();
+            if (lane != "audio") model.setFades(edit::Lane::Video,op["in"].toDouble(),op["out"].toDouble());
+            if (lane != "video") model.setFades(edit::Lane::Audio,op["in"].toDouble(),op["out"].toDouble());
+        }
+        else if(name=="move")model.move(size_t(op["index"].toInt()),op["position"].toDouble());
+        else if(name=="split")model.split(op["position"].toDouble());
+        else if(name=="trim")model.trim(size_t(op["index"].toInt()),
+            op["side"].toString()=="left"?edit::Edge::Left:edit::Edge::Right,op["position"].toDouble());
         else if(name=="select")model.select(size_t(op["index"].toInt()),op["toggle"].toBool(),op["extend"].toBool());
         else if(name=="delete")model.erase();else if(name=="gap")model.removeGap(size_t(op["index"].toInt()));
         else if(name=="undo")model.undo();else if(name=="redo")model.redo();
@@ -49,20 +65,34 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
         navigation.append(QJsonObject{{"position",position},{"previous",model.step(position,-1)},{"next",model.step(position,1)}});
     if(settings["render"].toBool(true)&&model.state().extent.seconds()>0) {
         if(model.state().extent.seconds()>30)throw std::runtime_error("Rendering probes are limited to 30 seconds.");
-        montage::video(*source,model.parts(),model.state().extent.seconds(),0,true,[]{return false;},[&](media::Frame&& f) {
-            auto hash=QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(f.rgb.data()),qsizetype(f.rgb.size())),QCryptographicHash::Sha256).toHex();
-            frames.append(QJsonObject{{"position",f.position},{"sha256",QString::fromLatin1(hash)}});return true;
-        });
+        const auto parts = model.parts();
+        const auto duration = model.state().extent.seconds();
+        const auto cancel = []{return false;};
+        const auto publishVideo = [&](media::Frame&& f) {
+            const QByteArrayView bytes(reinterpret_cast<const char*>(f.rgb.data()),qsizetype(f.rgb.size()));
+            auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+            QJsonObject frame{{"position",f.position},{"sha256",QString::fromLatin1(hash)}};
+            if (settings["samplePixels"].toBool()) {
+                const auto center = (size_t(f.height/2)*f.width + f.width/2)*3;
+                frame["pixel"] = QJsonArray{f.rgb.at(center),f.rgb.at(center+1),f.rgb.at(center+2)};
+            }
+            frames.append(frame);
+            return true;
+        };
+        if (sources.size() > 1 || montage::composed(parts,edit::Lane::Video)) montage::compositeVideo(sources,montage::canvas(sources),parts,duration,0,true,cancel,publishVideo);
+        else montage::video(*source,parts,duration,0,true,cancel,publishVideo);
         QFile pcm(output+"/audio.f32");if(!pcm.open(QIODevice::WriteOnly|QIODevice::NewOnly))throw std::runtime_error("Cannot write probe PCM.");
-        montage::audio(*source,model.parts(),model.state().extent.seconds(),0,model.state().extent.seconds(),[]{return false;},[&](std::vector<float>&& samples) {
+        const auto publishAudio = [&](std::vector<float>&& samples) {
             auto size=qint64(samples.size()*4);if(pcm.write(reinterpret_cast<const char*>(samples.data()),size)!=size)throw std::runtime_error("PCM probe write failed.");return true;
-        });
+        };
+        if (sources.size() > 1 || montage::composed(parts,edit::Lane::Audio)) montage::compositeAudio(sources,parts,duration,0,duration,cancel,publishAudio);
+        else montage::audio(*source,parts,duration,0,duration,cancel,publishAudio);
     }
     for(auto value:settings["exports"].toArray()) {
         auto options=value.toObject();double start=0,end=model.state().extent.seconds();
         if(options["selected"].toBool()) {auto window=model.selectionWindow();if(!window)throw std::runtime_error("No selected interval.");start=window->first;end=window->second;}
         if(options.contains("start"))start=options["start"].toDouble();if(options.contains("end"))end=options["end"].toDouble();
-        exporting::Spec spec{source,model.parts(),model.state().extent.seconds(),start,end};
+        exporting::Spec spec{source,model.parts(),model.state().extent.seconds(),start,end,sources};
         QString name=QFileInfo(options["name"].toString("export.mp4")).fileName(),dest=output+"/"+name;
         if(options["destination"].isString())dest=options["destination"].toString();
         std::atomic<bool> cancel{false};std::mutex lock;bool raced=false,snapshotEdited=false;
@@ -71,7 +101,7 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
             if(options["race"].toBool()&&progress>=.1&&!raced){save(dest,"racing destination");raced=true;}
             if(options["snapshotEdit"].toBool()&&progress>=.1&&!snapshotEdited){model.select(0);model.erase();snapshotEdited=true;}
         });
-        auto args=spec.parts.empty()?QStringList{}:exporting::command(spec,qEnvironmentVariable("SPLICELET_FFMPEG"),"audio.f32le","render.mp4");
+        auto args=spec.parts.empty()||sources.size()>1||montage::composed(spec.parts,edit::Lane::Video)?QStringList{}:exporting::command(spec,qEnvironmentVariable("SPLICELET_FFMPEG"),"audio.f32le","render.mp4");
         exports.append(QJsonObject{{"name",name},{"state",result.state},{"message",result.message},{"snapshotEdited",snapshotEdited},{"command",QJsonArray::fromStringList(args)}});
     }
     save(output+"/report.json",QJsonDocument(QJsonObject{{"states",states},{"frames",frames},{"exports",exports},{"navigation",navigation}}).toJson());

@@ -10,6 +10,13 @@
 - Local Visual Studio build/launch scripts and synthetic Python/native comparisons.
 - Linked single-source splitting, clip selection, deletion with gaps, explicit
   gap removal and atomic Undo/Redo, with montage preview and unsaved-change prompts.
+- Linked clip trimming and extension on indexed source edges, with drag feedback
+  and Undo/Redo.
+- Linked clips from multiple local sources, drag placement and automatic linear
+  audio/video crossfades in preview and MP4 export.
+- Join touching or overlapping clips as one timeline item, preserving internal
+  transitions and allowing clip-wide fades and external crossfades.
+- Clip Properties panel with separate audio and video fade-in and fade-out controls.
 - Full/selection-window MP4 export using the reference FFmpeg pipeline, frozen
   snapshots, cancellation, source protection and destination-race safeguards.
 - Differential montage, PCM and decoded-export checks against Python.

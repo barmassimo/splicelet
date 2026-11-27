@@ -1,4 +1,5 @@
 #include "exporting.h"
+#include "transition_video.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -7,6 +8,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <windows.h>
 
 namespace exporting {
@@ -56,6 +58,123 @@ QString graph(const Spec& spec,const std::vector<edit::Part>& parts) {
     result+=labels.size()==1?"null":QString("interleave=nb_inputs=%1:duration=longest").arg(labels.size());
     return result+QString(",trim=start=%1:end=%2,setpts=PTS-%1/TB").arg(number(spec.start)).arg(number(spec.end));
 }
+bool composite(const Spec& spec, edit::Lane lane) {
+    return spec.sources.size() > 1 || montage::composed(spec.parts,lane);
+}
+bool hasAudio(const Spec& spec) {
+    return spec.sources.size() > 1 ? std::ranges::any_of(spec.parts,[&](const auto& part) {
+        return spec.sources.at(part.source)->audio;
+    }) : spec.source->audio;
+}
+bool hasProcessedVideo(const Spec& spec) {
+    const auto intervals = montage::intervals(spec.parts,spec.duration);
+    return std::ranges::any_of(intervals,[&](const auto& span) {
+        return span.processed && span.end.seconds() > spec.start + 1e-9
+            && span.start.seconds() < spec.end - 1e-9;
+    });
+}
+void addInput(QStringList& args,const media::Index& source,const edit::Part* part,double start) {
+    args << "-threads" << "1" << "-noautorotate";
+    if (part && source.video) {
+        const double tb = double(source.videoTimeBase.num)/source.videoTimeBase.den;
+        const double target = (part->sourceStart.seconds()+source.origin+std::max(0.,start-part->start.seconds()))/tb;
+        auto it = std::upper_bound(source.pts.begin(),source.pts.end(),target);
+        const auto index = std::clamp(it == source.pts.begin() ? size_t(0) : size_t(it-source.pts.begin()-1),
+                                      part->range.first,part->range.end-1);
+        const double first = source.pts[index]*tb - source.containerOrigin;
+        const double last = part->sourceEnd.seconds()+source.origin-source.containerOrigin;
+        if (first >= 0.) {
+            const auto seek = int64_t(std::floor(first));
+            args << "-ss" << QString::number(seek) << "-t"
+                 << QString::number(std::max<int64_t>(1,int64_t(std::ceil(last))+1-seek));
+        }
+    }
+    args << "-i" << QString::fromStdString(source.path);
+}
+QStringList compositeCommand(const Spec& spec,const QString& executable,const QString& pcm,
+                             const QString& rendered,const QString& transitions) {
+    QStringList args{executable,"-hide_banner","-v","error","-nostats","-n","-copyts"};
+    const auto output = montage::canvas(spec.sources);
+    const auto spans = montage::intervals(spec.parts,spec.duration);
+    std::vector<int> inputs(spec.parts.size(),-1);
+    int inputCount = 0;
+    for (size_t i = 0; i < spec.parts.size(); ++i) {
+        const auto& part = spec.parts[i];
+        if (part.end.seconds() <= spec.start+1e-9 || part.start.seconds() >= spec.end-1e-9) continue;
+        inputs[i] = inputCount++;
+        addInput(args,*spec.sources.at(part.source),&part,spec.start);
+    }
+    if (inputCount == 0) {
+        addInput(args,*spec.source,nullptr,spec.start);
+        ++inputCount;
+    }
+    QStringList chains,labels;
+    for (const auto& span : spans) {
+        const double start = std::max(spec.start,span.start.seconds());
+        const double end = std::min(spec.end,span.end.seconds());
+        if (end <= start+1e-9 || span.processed) continue;
+        const auto label = QString("r%1").arg(labels.size());
+        QString chain;
+        if (!span.count || !spec.sources.at(spec.parts[span.parts[0]].source)->video) {
+            chain = QString("color=c=black:s=%1x%2:r=%3:d=%4,settb=AVTB,setpts=PTS+%5/TB")
+                .arg(output.width).arg(output.height).arg(number(output.fps)).arg(number(end-start)).arg(number(start));
+        } else {
+            const auto index = span.parts[0];
+            const auto& part = spec.parts[index];
+            const auto& source = *spec.sources.at(part.source);
+            const double tb = double(source.videoTimeBase.num)/source.videoTimeBase.den;
+            const double offset = part.sourceStart.seconds()+source.origin;
+            const double target = (offset+start-part.start.seconds())/tb;
+            const auto after = std::upper_bound(source.pts.begin(),source.pts.end(),target+1e-9);
+            const auto frame = std::clamp(after == source.pts.begin() ? size_t(0) : size_t(after-source.pts.begin()-1),
+                                          part.range.first,part.range.end-1);
+            const int64_t last = std::min(int64_t(std::nearbyint((part.sourceEnd.seconds()+source.origin)/tb)),
+                int64_t(std::ceil((offset+end-part.start.seconds())/tb-1e-6)));
+            const auto [w,h,x,y] = montage::fit(source,output);
+            const QString rotation = source.rotation==90?",transpose=clock":source.rotation==270?",transpose=cclock":
+                                     source.rotation==180?",hflip,vflip":"";
+            chain = QString("[%1:v:0]trim=start_pts=%2:end_pts=%3,settb=AVTB,setpts='max(PTS-%4/TB+%5/TB,%6/TB)'%7")
+                .arg(inputs[index]).arg(source.pts[frame]).arg(last).arg(number(offset))
+                .arg(number(part.start.seconds())).arg(number(start)).arg(rotation);
+            chain += QString(",scale=%1:%2:flags=bilinear,setsar=1,pad=%3:%4:%5:%6:black")
+                .arg(w).arg(h).arg(output.width).arg(output.height).arg(x).arg(y);
+        }
+        chains << chain + ",setsar=1/1[" + label + "]";
+        labels << "[" + label + "]";
+    }
+    if (!transitions.isEmpty()) {
+        args << "-threads" << "1" << "-i" << transitions;
+        chains << QString("[%1:v:0]settb=AVTB,setsar=1/1,format=yuv420p[mix]").arg(inputCount++);
+        labels << "[mix]";
+    }
+    if (labels.isEmpty()) error("The export window is empty.");
+    const bool audio = hasAudio(spec);
+    if (audio) args << "-f" << "f32le" << "-ar" << "48000" << "-ac" << "2" << "-i" << pcm;
+    auto filter = chains.join(';')+";"+labels.join("");
+    filter += labels.size()==1 ? "null" : QString("interleave=nb_inputs=%1:duration=longest").arg(labels.size());
+    filter += QString(",trim=start=%1:end=%2,setpts=PTS-%1/TB[v]").arg(number(spec.start)).arg(number(spec.end));
+    args << "-filter_complex" << filter << "-map" << "[v]";
+    if (audio) args << "-map" << QString("%1:a:0").arg(inputCount) << "-c:a" << "aac" << "-b:a" << "320k";
+    else args << "-an";
+    int64_t denominator = 1;
+    auto addBase = [&](int64_t base) {
+        const int64_t factor = base/std::gcd(denominator,base);
+        if (factor > INT_MAX/denominator) return false;
+        denominator *= factor;
+        return true;
+    };
+    for (const auto& source : spec.sources) {
+        if (!addBase(source->video ? source->videoTimeBase.den : source->audioRate)) {
+            denominator = 1000000;
+            break;
+        }
+    }
+    args << "-c:v" << "libx264" << "-preset" << "veryfast" << "-crf" << "18" << "-pix_fmt" << "yuv420p" << "-threads" << "4"
+         << "-fps_mode" << "vfr" << "-enc_time_base:v" << QString("1:%1").arg(denominator)
+         << "-t" << number(spec.end-spec.start,9) << "-movflags" << "+faststart" << "-stats_period" << "0.2"
+         << "-progress" << "pipe:1" << rendered;
+    return args;
+}
 void cleanup(const QString& path,const QString& parent) {
     QFileInfo info(path);DWORD attributes=GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16()));
     if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_REPARSE_POINT)||info.isSymLink()||
@@ -76,7 +195,8 @@ QString validateDestination(const QString& source,const QString& destination) {
     if(dest.suffix().compare("mp4",Qt::CaseInsensitive)!=0)error("Choose a file name with the .mp4 extension.");
     return resolved;
 }
-QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered) {
+QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered,const QString& transitions) {
+    if (composite(spec,edit::Lane::Video)) return compositeCommand(spec,executable,pcm,rendered,transitions);
     const auto& s=*spec.source;auto parts=visible(spec);int count=std::max(1,int(parts.size()));
     QStringList args{executable,"-hide_banner","-v","error","-nostats","-n","-copyts"};
     double tb=double(s.videoTimeBase.num)/s.videoTimeBase.den;
@@ -110,25 +230,38 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
         if(!spec.source||spec.parts.empty()||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
         if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
         QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
+        for (const auto& source : spec.sources)
+            validateDestination(QString::fromStdString(source->path),dest);
         parent=QFileInfo(dest).dir().canonicalPath();
         QTemporaryDir temp(QDir(parent).filePath(".video-export-XXXXXX"));temp.setAutoRemove(false);
         if(!temp.isValid())error("Could not create the export temporary directory.");
         directory=temp.path();QString pcm=directory+"/audio.f32le",rendered=directory+"/render.mp4";
-        if(spec.source->audio) {
+        QString transitions;
+        if (composite(spec,edit::Lane::Video) && hasProcessedVideo(spec)) {
+            transitions = directory + "/video-effects.nut";
+            if (progress) progress(0.,"Preparing transitions...");
+            writeTransitions(spec,transitions,[&]{return cancelled.load();});
+        }
+        if(!cancelled && hasAudio(spec)) {
             QFile file(pcm);
             if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly))error("Cannot create temporary PCM.");
             int64_t total=std::max<int64_t>(1,int64_t(std::nearbyint(spec.end*48000))-int64_t(std::nearbyint(spec.start*48000))),written=0;
-            montage::audio(*spec.source,spec.parts,spec.duration,spec.start,spec.end,[&]{return cancelled.load();},[&](std::vector<float>&& samples) {
+            auto stale = [&]{return cancelled.load();};
+            auto write = [&](std::vector<float>&& samples) {
                 auto bytes=qint64(samples.size()*sizeof(float));
                 if(file.write(reinterpret_cast<const char*>(samples.data()),bytes)!=bytes)error("Cannot write temporary PCM.");
                 written+=int64_t(samples.size()/2);
                 if(progress)progress(std::min(.1,.1*double(written)/total),"Preparing audio...");
                 return !cancelled.load();
-            });
+            };
+            if (composite(spec,edit::Lane::Audio))
+                montage::compositeAudio(spec.sources,spec.parts,spec.duration,spec.start,spec.end,stale,write);
+            else
+                montage::audio(*spec.source,spec.parts,spec.duration,spec.start,spec.end,stale,write);
             if(!file.flush())error("Cannot flush temporary PCM.");
         }
         if(!cancelled) {
-            auto args=command(spec,executable,pcm,rendered);args.removeFirst();QProcess process;
+            auto args=command(spec,executable,pcm,rendered,transitions);args.removeFirst();QProcess process;
             process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* arguments){arguments->flags|=CREATE_NO_WINDOW;});
             process.setStandardErrorFile(directory+"/ffmpeg.log");process.start(executable,args);
             if(!process.waitForStarted(5000))error("Could not start FFmpeg: "+process.errorString());

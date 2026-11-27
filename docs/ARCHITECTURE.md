@@ -1,7 +1,7 @@
 # Architecture
 
-This is a one-source editing prototype, not a replacement for the complete
-Python editor. C++ owns the media backend; Qt Quick/QML owns the window and
+This editing prototype covers linked multi-source timelines and automatic
+crossfades. C++ owns the media backend; Qt Quick/QML owns the window and
 navigation controls. It reuses the original icon and QML theme.
 
 ## Media core
@@ -30,24 +30,44 @@ There is no hardware decode, GPU compositor or persistent index cache.
 
 ## Timeline and source mapping
 
-The Qt-independent edit model stores ordered, non-overlapping clips with stable
-IDs, half-open source-index ranges, source reserves, project starts and shared
-timeline extent. One clip list represents the globally linked lanes; independent
-lanes are not implemented. Audio-only edits use decoded block anchors.
+The Qt-independent model stores ordered clips with stable IDs, project starts and
+shared timeline extent. Source clips retain a source index, half-open ranges on
+the source grid and trim reserves. A Join groups two touching or partially
+overlapping consecutive clips as children with relative starts. Children retain
+their timing and effects. Join creates one history entry and writes no media.
+Each sibling list permits partial overlaps between consecutive clips. Equal
+starts, full containment and triple overlaps within a sibling list are rejected.
+The single top-level list represents both linked lanes. Audio-only edits use
+decoded block anchors.
 
 Source edges and project positions use reduced signed 64-bit rationals with
 checked arithmetic and 128-bit intermediate comparisons. Overflow is an explicit
 error rather than an approximate cut. QML and decoder boundaries use float seconds,
 retaining the reference's boundary tolerances.
 
-Split selects the right clip and preserves reserves. Delete leaves gaps unless
-no clips remain, which resets the extent to zero. Explicit gap removal shifts
+Split selects the right clip and preserves reserves. Trim maps the dragged edge
+to the nearest permitted indexed source edge while anchoring the opposite edge.
+It retains at least one indexed interval and honors the adjacent clip and project
+bounds. Compound trims delegate to the edge child and keep internal transitions
+intact. A split partitions children at the cut and rejects cuts inside transitions. Both lanes preview the candidate, and release commits one history
+entry. The last clip determines the extent after a successful trim.
+
+Delete leaves gaps unless no clips remain, which resets the extent to zero.
+Explicit gap removal shifts
 later clips and shortens the extent. Snapshots preserve clips, selection, IDs and
 bounds; new edits invalidate Redo. Selection alone does not create an edit. Dirty
 state ignores selection and clears when Undo restores the initial montage.
 
-Immutable part lists map project time to source time for preview and export.
-Black gaps use nominal cadence; occupied audio-only parts use decoded block edges.
+Immutable part lists map project time to source time and carry each leaf's
+ancestor spans for preview and export. Black gaps use nominal cadence. Occupied
+audio-only parts use decoded block edges. Composition uses the union of active
+source PTS and holds the last frame at interval boundaries. Video fits the canvas
+set by the first video source. Each active subtree is mixed before its clip-wide
+fade for the corresponding stream and any crossfade at the parent level. Each blend uses the sibling clips'
+full overlap for its linear weights, including during partial export. PCM gain
+uses absolute project sample indices. Preview keeps audio readers across
+overlaps. Offline export restarts them at each interval. Both composite paths
+bound decoding to eight simultaneous source ranges, with bounded reader buffers.
 Source seek conversion reproduces Python's decimal-seconds-to-PTS truncation,
 avoiding an accidental advance to the following AAC packet at block boundaries.
 
@@ -83,10 +103,12 @@ later edits cannot change a running export. A worker prepares stereo 48 kHz floa
 PCM, then uses QProcess with an argument list, no shell and no extra console.
 The launcher supplies the explicit FFmpeg path; system PATH is not searched.
 
-Video graphs port the reference's source-PTS trims, timestamp offsets, bounded
-input seeking, fit geometry, gaps, interleaving and final windowing. One final
-encode uses H.264 CRF 18 / veryfast / yuv420p and, when present, AAC 320 kbit/s.
-Normalization and effects are not available in this tranche.
+Video graphs use source-PTS trims, timestamp offsets, bounded input seeking,
+fit geometry, gaps, interleaving and final windowing. The same RGB compositor
+used for preview writes a lossless FFV1 intermediate at export for overlaps
+and spans with video fades. FFmpeg interleaves those frames with unprocessed portions.
+One final encode uses H.264 CRF 18 / veryfast / yuv420p and, when present,
+AAC 320 kbit/s. Export normalization is outside the prototype.
 
 Existing destinations, source paths and aliases are rejected. A unique
 `.video-export-*` directory on the destination volume holds temporary PCM, MP4
@@ -98,7 +120,7 @@ to QML are throttled to about 10 Hz.
 
 ## GUI and build identity
 
-The QML window contains the source panel, fitted preview, transport, menus and
+The QML window contains the Properties and Sources tabs, fitted preview, transport, menus and
 linked clip lanes. Clip clicks select without seeking; the ruler navigates and
 gap controls close gaps. Model notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate

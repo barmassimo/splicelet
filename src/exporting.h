@@ -9,11 +9,12 @@ struct Spec {
     std::shared_ptr<const media::Index> source;
     std::vector<edit::Part> parts;
     double duration=0,start=0,end=0;
+    montage::Sources sources;
 };
 struct Result { QString state,message; };
 using Progress=std::function<void(double,const QString&)>;
 QString validateDestination(const QString& source,const QString& destination);
-QStringList command(const Spec&,const QString& executable,const QString& pcm,const QString& rendered);
+QStringList command(const Spec&,const QString& executable,const QString& pcm,const QString& rendered,const QString& transitions={});
 Result render(const Spec&,const QString& destination,const QString& executable,
     std::atomic<bool>& cancelled,std::mutex& finalizeLock,const Progress& progress={});
 }

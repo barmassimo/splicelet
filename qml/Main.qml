@@ -13,7 +13,7 @@ ApplicationWindow {
     property bool pendingClosing: false
     property var pendingAction: null
     property bool exportSelected: false
-    readonly property bool transportKeysEnabled: !picker.visible&&!savePicker.visible&&!exportOptions.visible&&!discardDialog.visible&&!about.visible
+    readonly property bool transportKeysEnabled: !picker.visible&&!savePicker.visible&&!exportOptions.visible&&!discardDialog.visible&&!about.visible&&!properties.editing
     Theme { id: theme; dark: root.dark }
     visible: true
     width: 1120; height: 790
@@ -40,11 +40,24 @@ ApplicationWindow {
             border.color: control.activeFocus ? theme.accent : theme.buttonBorder
         }
     }
-    function choose() { picker.open() }
-    function openSource(url) {
-        if (preview.dirty) { pendingClosing=false;pendingAction=function(){preview.open(url)};discardDialog.open() }
-        else preview.open(url)
+    component SideTab: TabButton {
+        id: tab
+        implicitHeight: 30
+        contentItem: Label {
+            text: tab.text
+            color: tab.checked ? theme.text : theme.muted
+            font.bold: tab.checked
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 5
+            color: tab.checked ? theme.selected : tab.hovered ? theme.hover : theme.well
+            border.color: theme.border
+        }
     }
+    function choose() { picker.open() }
+    function openSource(url) { preview.open(url) }
     onClosing: function(close) {
         if (!allowClose && (preview.dirty||preview.exporting)) {
             close.accepted=false;pendingClosing=true
@@ -52,13 +65,14 @@ ApplicationWindow {
         }
     }
     Action { id:splitAction;text:"Split";shortcut:"C";enabled:preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.cut() }
+    Action { id:joinAction;text:"Join";shortcut:"J";enabled:preview.canJoin&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.joinSelected() }
     Action { id:deleteAction;text:"Delete";shortcut:"Delete";enabled:preview.selectionCount>0&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.deleteSelected() }
     Action { id:undoAction;text:"Undo";shortcut:"Ctrl+Z";enabled:preview.canUndo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.undo() }
     Action { id:redoAction;text:"Redo";shortcut:"Ctrl+Shift+Z";enabled:preview.canRedo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.redo() }
     Action { id:exportAction;text:"Export video…";shortcut:"Ctrl+E";enabled:preview.hasClips&&!preview.exporting&&!preview.importing&&root.transportKeysEnabled;onTriggered:exportOptions.open() }
     menuBar: MenuBar {
         Menu {title:"File";MenuItem{text:"Import media…";onTriggered:root.choose()} MenuItem{action:exportAction}}
-        Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:deleteAction}}
+        Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction}}
     }
     Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled;onActivated: root.choose() }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
@@ -122,27 +136,44 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 225; Layout.fillHeight: true
                 radius: 10; color: theme.surface; border.color: theme.border
-                ScrollView {
-                    id: sourceScroll
-                    anchors.fill: parent; anchors.margins: 16
-                    clip: true; contentWidth: availableWidth; contentHeight: sourceColumn.height
-                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                    ColumnLayout {
-                    id: sourceColumn
-                    width: sourceScroll.availableWidth
-                    height: implicitHeight
-                    spacing: 14
-                    Label { text: "Source"; font.pixelSize: 16; font.bold: true; color: root.ink }
-                    Label { text: preview.sourceName; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.ink }
-                    Label { text: preview.loaded ? (preview.hasVideo ? "Video" : "Audio only") + (preview.hasAudio && preview.hasVideo ? " + audio" : "") : "Drop a local file here"; color: root.mutedInk }
-                    Label { text: preview.formatTime(preview.duration); font.family: "Consolas"; color: root.mutedInk }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
-                    Label { text: "Media details"; font.bold: true; color: root.ink }
-                    Label { text: preview.mediaDetails; lineHeight: 1.4; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                    Label { text: preview.audioStatus; wrapMode: Text.Wrap; Layout.fillWidth: true; color: root.mutedInk }
-                    Label { text: "Original files stay unchanged."; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                    Item { Layout.preferredHeight: 20 }
-                    Label { text: "Audio and video are linked.\nC: split · Delete: remove selection\nProjects cannot be saved yet."; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.mutedInk; font.pixelSize: 12 }
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 4
+                    TabBar {
+                        id: sideTabs
+                        objectName: "sidePanelTabs"
+                        Layout.fillWidth: true
+                        SideTab { text: "Properties" }
+                        SideTab { text: "Sources" }
+                    }
+                    StackLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        currentIndex: sideTabs.currentIndex
+                        ClipProperties { id: properties; preview: root.preview; theme: root.uiTheme }
+                        ScrollView {
+                            id: sourceScroll
+                            Layout.margins: 10
+                            clip: true; contentWidth: availableWidth; contentHeight: sourceColumn.height
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            ColumnLayout {
+                                id: sourceColumn
+                                width: sourceScroll.availableWidth
+                                height: implicitHeight
+                                spacing: 14
+                                Label { text: preview.sourceNames.length ? preview.sourceNames.join("\n") : "No source"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.ink }
+                                Label { text: preview.loaded ? (preview.hasVideo ? "Video" : "Audio only") + (preview.hasAudio && preview.hasVideo ? " + audio" : "") : "Drop a local file here"; color: root.mutedInk }
+                                Label { text: preview.formatTime(preview.duration); font.family: "Consolas"; color: root.mutedInk }
+                                Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
+                                Label { text: "Media details"; font.bold: true; color: root.ink }
+                                Label { text: preview.mediaDetails; lineHeight: 1.4; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                Label { text: preview.audioStatus; wrapMode: Text.Wrap; Layout.fillWidth: true; color: root.mutedInk }
+                                Label { text: "Original files stay unchanged."; color: root.mutedInk; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                Item { Layout.preferredHeight: 20 }
+                                Label { text: "Audio and video are linked.\nDrag a clip onto another to crossfade.\nC: split · Delete: remove selection\nProjects cannot be saved yet."; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.mutedInk; font.pixelSize: 12 }
+                            }
+                        }
                     }
                 }
             }

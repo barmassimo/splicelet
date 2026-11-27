@@ -58,13 +58,17 @@ low-resolution synthetic measurements, not an editor-wide performance claim.
 `scripts/verify_editing.py` adds isolated `artifacts/editing-tests-*` evidence:
 model states after every operation, reserves/IDs/history, linked selection, leading/
 internal/trailing gaps, empty timelines, VFR, 29.97 fps and resampled/audio-only material.
-Frame navigation is compared against the Python timeline schedule, including gaps.
+Trim comparisons cover both edges, VFR, resampled audio, retained source ranges
+and Undo/Redo. Crossfade comparisons use sources with different dimensions,
+cadences and sample rates and exercise whole, selected and partial exports. Frame navigation is compared against the Python timeline
+schedule, including gaps.
 It compares full short-montage RGB schedules and PCM, exact video filter strings,
 and decoded MP4 PTS/pixels/audio against the unchanged Python exporter. Cases also
 cover one-frame/partial/selected exports, a frozen snapshot during edits, existing
 destinations and hardlink aliases, destination races, cancellation during PCM and
 encoding, source integrity and temporary cleanup. The filesystem must support
-hardlinks. No normalization/effects equivalence is claimed.
+hardlinks. The differential suite covers the common editing behavior. The C++ Join suite
+checks compound effects separately.
 
 For a focused comparison, configure the local runtime paths, then use its Python:
 
@@ -75,10 +79,17 @@ For a focused comparison, configure the local runtime paths, then use its Python
 
 Omit `--case` to run all montage cases and the editing-window smoke. The editing
 smoke uses generated short media and actual QML mouse/key events for splitting,
-selection, Delete, Undo/Redo and gap closure, checks a black gap, exercises scope
-options, exports the montage and cancels the unsaved-close dialog. Evidence is
+selection, Delete, Undo/Redo, gap closure and trim. It checks a black gap,
+exercises scope options, exports the montage and cancels the unsaved-close dialog. Evidence is
 in the comparison folder's `gui/` subdirectory. Native save-dialog interaction and
 subjective listening still need manual verification.
+
+`scripts/verify_join.py` adds `artifacts/join-tests-*` evidence. It compares preview
+RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade
+across a seam, an external crossfade through an internal one, partial export,
+movement, trim, split and Undo/Redo. The QML smoke exercises the Join shortcut
+and separate audio and video fade fields in Properties. The maintained suite writes generated fixture media and caches to
+the C++ checkout.
 
 The final muted smoke uses the actual QML window and checks source import,
 navigation, play/pause, rapid seeks, end-of-source, cancellation, keyboard
