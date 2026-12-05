@@ -529,18 +529,30 @@ Item {
                         }
 
                     }
+                }
+            }
+            Repeater {
+                model: lane.clips
+                Item {
+                    id: clipEdges
+                    required property var modelData
+                    required property int index
+                    x: root.xAt(modelData.start)
+                    width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
+                    height: lane.height
+                    z: modelData.selected ? 4 : 3
                     Repeater {
                         model: ["left", "right"]
                         Rectangle {
                             id: handle
                             required property string modelData
                             readonly property bool leftEdge: modelData === "left"
-                            objectName: "trim_" + modelData + "_" + lane.index + "_" + timelineClip.index
-                            x: leftEdge ? 0 : timelineClip.width - width
-                            width: Math.min(8, timelineClip.width / 3)
-                            height: timelineClip.height
+                            objectName: "trim_" + modelData + "_" + lane.index + "_" + clipEdges.index
+                            x: leftEdge ? 0 : clipEdges.width - width
+                            width: Math.min(8, clipEdges.width / 3)
+                            height: clipEdges.height
                             radius: 2
-                            color: edgeMouse.containsMouse || edgeMouse.pressed || timelineClip.modelData.selected
+                            color: edgeMouse.containsMouse || edgeMouse.pressed || clipEdges.modelData.selected
                                    ? root.theme.accent : "transparent"
 
                             MouseArea {
@@ -559,13 +571,13 @@ Item {
                                     if (!moved && Math.abs(x - pressX) < 4)
                                         return
                                     moved = true
-                                    if (root.trimIndex !== timelineClip.index)
+                                    if (root.trimIndex !== clipEdges.index)
                                         return
                                     root.trackDrag(edgeMouse, x, modifiers)
                                     let target = originalEdge + root.timeAt(x) - pressTime
                                     if (!(modifiers & Qt.AltModifier))
                                         target = root.snappedTrimPosition(target, root.secondsPerPixel)
-                                    const candidate = root.preview.trimTarget(timelineClip.index, handle.leftEdge, target, lane.index)
+                                    const candidate = root.preview.trimTarget(clipEdges.index, handle.leftEdge, target, lane.index)
                                     if (candidate.start !== undefined) {
                                         root.trimStart = candidate.start
                                         root.trimEnd = candidate.end
@@ -576,12 +588,12 @@ Item {
                                     root.followEnabled = false
                                     pressX = mapToItem(root, mouse.x, mouse.y).x
                                     pressTime = root.timeAt(pressX)
-                                    originalEdge = handle.leftEdge ? timelineClip.modelData.start : timelineClip.modelData.end
+                                    originalEdge = handle.leftEdge ? clipEdges.modelData.start : clipEdges.modelData.end
                                     moved = false
-                                    root.trimStart = timelineClip.modelData.start
-                                    root.trimEnd = timelineClip.modelData.end
+                                    root.trimStart = clipEdges.modelData.start
+                                    root.trimEnd = clipEdges.modelData.end
                                     root.gestureLane = lane.index
-                                    root.trimIndex = timelineClip.index
+                                    root.trimIndex = clipEdges.index
                                 }
                                 onPositionChanged: function(mouse) {
                                     if (pressed)
@@ -590,9 +602,9 @@ Item {
                                 onReleased: function(mouse) {
                                     updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
                                     root.stopDrag()
-                                    if (root.trimIndex !== timelineClip.index)
+                                    if (root.trimIndex !== clipEdges.index)
                                         return
-                                    const index = timelineClip.index
+                                    const index = clipEdges.index
                                     const left = handle.leftEdge
                                     const side = lane.index
                                     const target = left ? root.trimStart : root.trimEnd

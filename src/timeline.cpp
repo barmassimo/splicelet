@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <ranges>
 #include <stdexcept>
 
 namespace edit {
@@ -141,18 +142,21 @@ std::vector<std::pair<Time,Time>> Model::gaps(Lane lane) const {
     if (cursor<state_.extent) result.emplace_back(cursor,state_.extent);
     return result;
 }
-bool Model::valid(const std::vector<Clip>& clips) const {
-    for (size_t i = 1; i < clips.size(); ++i) {
-        if (!(clips[i-1].start < clips[i].start) || !(end(clips[i-1]) < end(clips[i])))
+bool Model::valid(std::span<const Clip> clips, const Clip* original, const Clip* replacement) const {
+    const auto candidate = clips | std::views::transform([&](const Clip& clip) -> const Clip& {
+        return &clip == original ? *replacement : clip;
+    });
+    for (size_t i = 1; i < candidate.size(); ++i) {
+        if (!(candidate[i-1].start < candidate[i].start) || !(end(candidate[i-1]) < end(candidate[i])))
             return false;
-        if (i >= 2 && clips[i].start < end(clips[i-2]))
+        if (i >= 2 && candidate[i].start < end(candidate[i-2]))
             return false;
     }
     // A nested crossfade can need more readers than the two visible clips.
-    if (std::ranges::none_of(clips, [](const Clip& clip) { return !clip.children.empty(); })) return true;
+    if (std::ranges::none_of(candidate, [](const Clip& clip) { return !clip.children.empty(); })) return true;
     std::vector<Part> parts;
     std::vector<Layer> parents;
-    for (const auto& clip : clips) appendParts(clip, {}, parents, parts);
+    for (const auto& clip : candidate) appendParts(clip, {}, parents, parts);
     std::map<Time, int> changes;
     for (const auto& part : parts) {
         ++changes[part.start];
@@ -625,12 +629,14 @@ std::optional<Clip> Model::trimCandidate(size_t index, Edge side, double positio
     const auto& clips = state_.forLane(lane);
     if (index >= clips.size() || !std::isfinite(position)) return std::nullopt;
     const auto& clip = clips[index];
-    Time minimum, maximum(INT64_MAX/2);
-    if (side == Edge::Left && index && !(clip.start < end(clips[index-1])))
-        minimum = end(clips[index-1]);
-    if (side == Edge::Right && index+1 < clips.size() && !(clips[index+1].start < end(clip)))
-        maximum = clips[index+1].start;
-    return trimClip(clip, side, position, {minimum}, {maximum});
+    auto candidate = trimClip(clip, side, position, {Time{}}, {Time(INT64_MAX/2)});
+    if (!candidate || *candidate == clip) return candidate;
+    // Ordering and triple overlaps can only change within two neighbors of the trim.
+    const size_t first = index - std::min(index, size_t{2});
+    const size_t pastLast = index + std::min(clips.size() - index, size_t{3});
+    const auto neighbors = std::span(clips).subspan(first, pastLast - first);
+    if (!valid(neighbors, &clip, &*candidate)) return clip;
+    return candidate;
 }
 std::optional<Clip> Model::trimClip(Clip clip, Edge side, double position, TrimLimit minimum, TrimLimit maximum) const {
     const bool left = side == Edge::Left;
@@ -702,7 +708,6 @@ bool Model::trim(size_t index, Edge side, double position, Lane lane) {
     State candidate = state_;
     auto& clips = candidate.forLane(lane);
     clips[index] = std::move(*clip);
-    if (!valid(clips)) return false;
     candidate.extent = std::max(laneEnd(candidate,Lane::Video),laneEnd(candidate,Lane::Audio));
     candidate.active = lane;
     if (!candidate.linked() && state_.active != lane) {

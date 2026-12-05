@@ -21,6 +21,7 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
      cached indexes and exact source edges with fresh inspection.
 3. **Editing commands — implemented.** Duplicate with D or Ctrl-drag, edit
    clip names in Properties, and add space at the start or end of the project.
+   Extending either trim edge into a neighbor can create a crossfade.
 4. **Timeline navigation and selection — implemented.** Zoom and fit, panning
    and scrolling during drags, Follow, active-lane boundary jumps, time entry,
    rectangle selection and selected length. See the [focused timeline
@@ -34,9 +35,9 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
 7. **Playback controls and fullscreen.** Add the stereo peak meter, mute with
    volume recall, listening gain up to 200%, and fullscreen.
 
-Dark mode and theme persistence are outside the scope of the C++ port.
+The C++ port uses a light theme. Python project file compatibility is outside
+the scope of the port.
 
-Two editing differences need agreement before changing accepted behavior.
-Python can create a crossfade by trimming into a neighbor, while the C++ trim
-stops at the adjacent clip. In Python, the Properties controls edit the outer
-component fades of a joined clip. In C++, they span the entire joined clip.
+One editing difference needs agreement before changing accepted behavior.
+In Python, the Properties controls edit the outer component fades of a joined
+clip. In C++, they span the entire joined clip.

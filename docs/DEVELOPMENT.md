@@ -59,7 +59,9 @@ low-resolution synthetic measurements, not an editor-wide performance claim.
 model states after every operation, reserves/IDs/history, linked selection, leading/
 internal/trailing gaps, empty timelines, VFR, 29.97 fps and resampled/audio-only material.
 Trim comparisons cover both edges, VFR, resampled audio, retained source ranges
-and Undo/Redo. Crossfade comparisons use sources with different dimensions,
+and Undo/Redo. The `crossfade-trim` case verifies creating and removing overlaps
+by trimming, rejected containment and triple overlaps, and full and partial export.
+Crossfade comparisons use sources with different dimensions,
 cadences and sample rates and exercise whole, selected and partial exports. Frame navigation is compared against the Python timeline
 schedule, including gaps.
 It compares full short-montage RGB schedules and PCM, exact video filter strings,
@@ -110,7 +112,7 @@ the C++ checkout.
 
 The final muted smoke uses the actual QML window and checks source import,
 navigation, play/pause, rapid seeks, end-of-source, cancellation, keyboard
-shortcuts and a compact dark layout. Reports and screenshots are written to a
+shortcuts and a compact layout. Reports and screenshots are written to a
 unique `artifacts/smoke-*` folder. Run it independently with:
 
 ```powershell

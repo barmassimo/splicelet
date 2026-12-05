@@ -9,7 +9,6 @@ ApplicationWindow {
     required property string buildLabel
     signal dragControlChanged(bool pressed)
     onDragControlChanged: pressed => editTimeline.updateDragControl(pressed)
-    property bool dark: false
     readonly property alias uiTheme: theme
     property bool allowClose: false
     property bool pendingClosing: false
@@ -20,7 +19,7 @@ ApplicationWindow {
         && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !spaceDialog.visible
     readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing && !timeField.activeFocus
     readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
-    Theme { id: theme; dark: root.dark }
+    Theme { id: theme }
     visible: true
     width: 1120; height: 790
     minimumWidth: 760; minimumHeight: 560
@@ -391,7 +390,6 @@ ApplicationWindow {
             Label { text: "C++ PROTOTYPE"; font.pixelSize: 11; color: root.mutedInk }
             Item { Layout.fillWidth: true }
             ActionButton { text: "Import sources"; enabled: !preview.exporting; onClicked: root.choose() }
-            ActionButton { text: root.dark ? "Light" : "Dark"; onClicked: root.dark = !root.dark }
         }
         RowLayout {
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 14

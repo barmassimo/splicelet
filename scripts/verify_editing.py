@@ -53,7 +53,9 @@ def main():
     generate(ffmpeg,alternate,['-f','lavfi','-i','testsrc2=size=180x240:rate=25:duration=3',
         '-f','lavfi','-i','sine=frequency=997:sample_rate=44100:duration=3'],
         ['-c:v','mpeg4','-q:v','3','-c:a','pcm_s16le'])
-    alias=fixtures/'source-alias.mp4';os.link(av_path,alias)
+    alias=fixtures/'source-alias.mp4'
+    if not args.case or 'safety' in args.case:
+        os.link(av_path,alias)
     initial_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.iterdir()}
     split=lambda pos:{'op':'split','position':pos}
     trim=lambda index,side,pos:{'op':'trim','index':index,'side':side,'position':pos}
@@ -72,6 +74,11 @@ def main():
         ('crossfade-vfr',vfr,{'composition':True,
             'operations':[append(alternate),move(1,3.125),trim(1,'right',5.81)],
             'exports':[{'name':'all.mp4'}]}),
+        ('crossfade-trim',av_path,{'composition':True,
+            'operations':[split(2),trim(1,'left',1.5),trim(1,'left',0),undo,redo,
+                          trim(1,'left',2),split(3),trim(2,'left',2.25),trim(0,'right',2.5),
+                          undo,undo,trim(0,'right',2.5),trim(0,'right',4)],
+            'exports':[{'name':'all.mp4'},{'name':'overlap.mp4','start':2.1,'end':2.4}]}),
         ('crossfade-invalid-placement',av_path,{'composition':True,'render':False,
             'operations':[append(alternate),move(1,.25),move(1,2.5),append(ntsc),
                           move(2,3),move(2,4.25),split(4.75),undo,redo],

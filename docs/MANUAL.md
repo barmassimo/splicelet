@@ -64,7 +64,6 @@ last saved timeline and source library. Export produces a rendered MP4.
 | Seek | Click or drag horizontally on the ruler, or double-click a clip body |
 | Seek to a time | Enter seconds or `hh:mm:ss.mmm` in the time field |
 | Listening volume | Volume slider, 0–100% |
-| Appearance | Light/Dark button |
 | Build version | About |
 
 Paused video seeks choose the source frame covering the requested time. Audio-only
@@ -103,10 +102,11 @@ and counts overlaps and linked pairs once.
   empty gaps cannot be split.
 - Drag either edge of a clip to trim or extend it. The outline
   shows the resulting interval before you release. Edges align to source frames
-  or audio blocks and stop at the project start or an adjacent clip. Hold **Alt**
-  to bypass snapping to the playhead and nearby timeline edges.
-- Drag the body of a clip to move it. Overlap the end of one clip
-  with the beginning of another to create a linear audio and video crossfade.
+  or audio blocks and respect the project start and available source material.
+  Hold **Alt** to bypass snapping to the playhead and nearby timeline edges.
+- Drag the body of a clip to move it, or extend an edge into a neighboring clip.
+  A partial overlap creates a linear crossfade on the edited lanes. Shorten
+  either edge back to the overlap boundary to remove the crossfade.
   The highlighted intersection shows the transition. A clip cannot fully contain
   a neighboring clip or overlap two others at the same instant. A transition
   between joined clips can use up to eight simultaneous source ranges.
@@ -180,8 +180,8 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Duplication, waveforms, thumbnails and export normalization are outside this
-prototype. Theme and volume reset on restart. Use the existing launcher;
+Waveforms, thumbnails and export normalization are outside this
+prototype. Listening volume resets on restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

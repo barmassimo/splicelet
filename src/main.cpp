@@ -489,7 +489,7 @@ int main(int argc, char** argv) {
         parser.addOption({"edit-smoke","Also exercise timeline editing and export (source at most 30 s)."});
         parser.addOption({"unlink-smoke","Exercise Unlink audio and lane-specific editing in the real QML window."});
         parser.addOption({"join-smoke","Also join the overlapping clips and apply a fade in the real QML window."});
-        parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
+        parser.addOption({"crossfade-smoke","Exercise two-source import, move and trim crossfades, and export."});
         parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
         parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
         parser.addOption({"navigation-smoke","Exercise timeline navigation and selection with one local video."});
@@ -550,10 +550,27 @@ int main(int argc, char** argv) {
                 try {
                     if (total.elapsed()>120000) throw std::runtime_error("Smoke timed out: " + preview.status().toStdString());
                     const auto folder = parser.value("output");
+                    auto dragCrossfadeEdge = [&](int direction) {
+                        auto* handle = findVisual(window->contentItem(), "trim_right_0_0");
+                        auto* timeline = findVisual(window->contentItem(), "editTimeline");
+                        if (!handle || !timeline) throw std::runtime_error("Crossfade trim handle is missing.");
+                        const auto outgoingEnd = preview.clips()[0].toMap()["end"].toDouble();
+                        const auto incomingStart = preview.clips()[1].toMap()["start"].toDouble();
+                        const auto press = handle->mapToScene(QPointF(handle->width()/2,handle->height()/2)).toPoint();
+                        const auto drag = press + QPoint(direction*qRound(timeline->width()*.38*previous/preview.duration()),0);
+                        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);
+                        QTest::mouseMove(window,drag);
+                        const auto trimEnd = timeline->property("trimEnd").toDouble();
+                        if (timeline->property("trimIndex").toInt() != 0 ||
+                            (direction < 0 ? trimEnd >= incomingStart : trimEnd <= incomingStart) ||
+                            preview.clips()[0].toMap()["end"].toDouble() != outgoingEnd)
+                            throw std::runtime_error("Crossfade trim did not preview the new edge before release.");
+                        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,drag);
+                    };
                     auto finishSmoke=[&] {
                         save(folder+"/report.json",QJsonDocument(QJsonObject{{"passed",true},{"elapsedMs",double(total.elapsed())},
                             {"importMs",preview.importMs()},{"seekMs",preview.seekMs()},{"audioStatus",preview.audioStatus()},
-                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"unlinking",parser.isSet("unlink-smoke")},{"sources",parser.isSet("sources-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","dark compact layout","shutdown"}}}).toJson());
+                            {"editing",parser.isSet("edit-smoke")},{"joining",parser.isSet("join-smoke")},{"unlinking",parser.isSet("unlink-smoke")},{"sources",parser.isSet("sources-smoke")},{"checks",QJsonArray{"import","seek","clock","pause","rapid seeks","end","cancel import","failed import","shortcuts","compact layout","shutdown"}}}).toJson());
                         smokeTimer.stop();preview.close();app.exit(0);
                     };
                     if (preview.status().startsWith("Playback failed") ||
@@ -575,11 +592,11 @@ int main(int argc, char** argv) {
                         preview.seek(std::max(0.,preview.duration()-.12)); preview.toggle(); phaseTime.restart(); ++phase;
                     } else if (phase==5 && !preview.playing() && !preview.busy()) {
                         window->grabWindow().save(folder+"/end.png");
-                        window->setProperty("dark",true); window->resize(760,560);
+                        window->resize(760,560);
                         QTest::keyClick(window,Qt::Key_Home); phaseTime.restart(); ++phase;
                     } else if (phase==6 && !preview.busy() && phaseTime.elapsed()>300) {
                         if (preview.position()>.001) throw std::runtime_error("Home shortcut failed.");
-                        window->grabWindow().save(folder+"/dark-compact.png");
+                        window->grabWindow().save(folder+"/compact.png");
                         QTest::keyClick(window,Qt::Key_Greater); phaseTime.restart(); ++phase;
                     } else if (phase==7 && !preview.busy() && phaseTime.elapsed()>300) {
                         if (preview.position()<=0) throw std::runtime_error("Frame-step shortcut failed.");
@@ -726,7 +743,24 @@ int main(int argc, char** argv) {
                         const auto incoming = preview.clips()[1].toMap()["start"].toDouble();
                         if (incoming >= previous-.1 || incoming <= .1)
                             throw std::runtime_error("Clip drag did not create a partial overlap.");
-                        preview.seek((incoming+previous)/2);
+                        if (parser.isSet("crossfade-smoke")) {
+                            dragCrossfadeEdge(-1);
+                            phase = 310;
+                        } else {
+                            preview.seek((incoming+previous)/2);
+                            phase = 32;
+                        }
+                    } else if (phase==310&&!preview.busy()) {
+                        if (preview.gaps().size()!=1)
+                            throw std::runtime_error("Shortening the outgoing clip did not remove the crossfade.");
+                        dragCrossfadeEdge(1);
+                        phase = 311;
+                    } else if (phase==311&&!preview.busy()) {
+                        const auto outgoingEnd = preview.clips()[0].toMap()["end"].toDouble();
+                        const auto incomingStart = preview.clips()[1].toMap()["start"].toDouble();
+                        if (outgoingEnd <= incomingStart || !preview.gaps().isEmpty())
+                            throw std::runtime_error("Extending the outgoing clip did not restore the crossfade.");
+                        preview.seek((incomingStart+outgoingEnd)/2);
                         phase = 32;
                     } else if (phase==32&&!preview.busy()) {
                         window->grabWindow().save(folder+"/crossfade.png");

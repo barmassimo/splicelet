@@ -48,8 +48,10 @@ retaining the reference's boundary tolerances.
 
 Split selects the right clip and preserves reserves. Trim maps the dragged edge
 to the nearest permitted indexed source edge while anchoring the opposite edge.
-It retains at least one indexed interval and honors the adjacent clip and project
-bounds. Compound trims delegate to the edge child and keep internal transitions
+It retains at least one indexed interval and respects the project bounds.
+A partial overlap with the neighbor creates a crossfade. The drag preview and
+commit both validate the resulting lane, including the active reader limit.
+Compound trims delegate to the edge child and keep internal transitions
 intact. A split partitions children at the cut and rejects cuts inside
 transitions. Linked trims preview both lanes. Release commits one history entry.
 In independent mode, split uses the active lane and trim uses the dragged lane.

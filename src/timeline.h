@@ -2,6 +2,7 @@
 #include "media.h"
 #include <optional>
 #include <set>
+#include <span>
 #include <variant>
 
 namespace edit {
@@ -133,7 +134,8 @@ private:
     Time laneEnd(const State&, Lane) const;
     void restore(State state);
     void remember();
-    bool valid(const std::vector<Clip>& clips) const;
+    bool valid(std::span<const Clip> clips, const Clip* original = nullptr,
+               const Clip* replacement = nullptr) const;
     struct SourceRemoval { size_t source, row; };
     using HistoryEntry = std::variant<State, SourceRemoval>;
     bool restoreHistory(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool redo);

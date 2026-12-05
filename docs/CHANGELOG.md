@@ -5,13 +5,13 @@
 ### Added
 
 - Separate C++/Qt Quick prototype for single-source video/audio preview, timeline
-  navigation, frame stepping, playback, import cancellation and light/dark appearance.
+  navigation, frame stepping, playback and import cancellation.
 - Direct FFmpeg-library indexing/decoding, bounded workers and an audio-device clock.
 - Local Visual Studio build/launch scripts and synthetic Python/native comparisons.
 - Linked single-source splitting, clip selection, deletion with gaps, explicit
   gap removal and atomic Undo/Redo, with montage preview and unsaved-change prompts.
 - Linked clip trimming and extension on indexed source edges, with drag feedback
-  and Undo/Redo.
+  and Undo/Redo. Extending either edge into a neighbor creates a crossfade.
 - Linked clips from multiple local sources, drag placement and automatic linear
   audio/video crossfades in preview and MP4 export.
 - Join touching or overlapping clips as one timeline item, preserving internal
