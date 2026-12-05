@@ -146,7 +146,7 @@ Volume is sink attenuation from 0 to 100%; it does not alter decoded PCM.
 ## Export and source protection
 
 An immutable export specification freezes the source catalog, both lane mappings,
-shared duration and window.
+shared duration, window and audio normalization options.
 Later edits cannot change a running export. A worker prepares stereo 48 kHz float
 PCM, then uses QProcess with an argument list, no shell and no extra console.
 The launcher supplies the explicit FFmpeg path; system PATH is not searched.
@@ -156,7 +156,10 @@ fit geometry, gaps, interleaving and final windowing. The same RGB compositor
 used for preview writes a lossless FFV1 intermediate at export for overlaps
 and spans with video fades. FFmpeg interleaves those frames with unprocessed portions.
 One final encode uses H.264 CRF 18 / veryfast / yuv420p and, when present,
-AAC 320 kbit/s. Export normalization is outside the prototype.
+AAC 320 kbit/s. Optional sample-peak normalization measures the stereo PCM as
+it is written, after offline fades and overlaps within the export window.
+The final FFmpeg command applies a constant shared or per-channel gain before
+AAC encoding, using the reference's six-decimal dB calculation.
 
 Existing destinations, source paths and aliases are rejected. A unique
 `.video-export-*` directory on the destination volume holds temporary PCM, MP4

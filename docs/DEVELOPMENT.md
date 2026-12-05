@@ -79,10 +79,16 @@ For a focused comparison, configure the local runtime paths, then use its Python
 & (Join-Path $ReferenceRoot '.envs\video-tech\python.exe') scripts/verify_editing.py --reference $ReferenceRoot --case audio-resampled
 ```
 
+Use `--case normalize-audio --case normalize-crossfade` to compare decoded AAC
+against Python for shared and independent gain, attenuation, silence, selected
+and partial windows, fades and overlaps. These cases also check an invalid level
+and cancellation while preparing normalized PCM.
+
 Omit `--case` to run all montage cases and the editing-window smoke. The editing
 smoke uses generated short media and actual QML mouse/key events for splitting,
 selection, Delete, Undo/Redo, gap closure and trim. It checks a black gap,
-exercises scope options, exports the montage and cancels the unsaved-close dialog. Evidence is
+exercises scope and normalization controls, exports the montage and cancels the
+unsaved-close dialog. Evidence is
 in the comparison folder's `gui/` subdirectory. Native save-dialog interaction and
 subjective listening still need manual verification.
 

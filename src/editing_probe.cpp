@@ -158,6 +158,8 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
         if(options.contains("start"))start=options["start"].toDouble();if(options.contains("end"))end=options["end"].toDouble();
         exporting::Spec spec{source,model.parts(),model.state().extent.seconds(),start,end,sources};
         if (!model.state().linked()) spec.audioParts = model.parts(edit::Lane::Audio);
+        if (options["normalize"].toBool())
+            spec.normalization = exporting::Normalization{options["level"].toDouble(-1.),options["independent"].toBool()};
         QString name=QFileInfo(options["name"].toString("export.mp4")).fileName(),dest=output+"/"+name;
         if(options["destination"].isString())dest=options["destination"].toString();
         std::atomic<bool> cancel{false};std::mutex lock;bool raced=false,snapshotEdited=false;

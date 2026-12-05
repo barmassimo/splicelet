@@ -30,9 +30,10 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    waveform peaks and sparse keyframe thumbnails for the visible range. Vertical
    waveform zoom is saved in the project. Covered by the
    [focused timeline visuals smoke](DEVELOPMENT.md#checks).
-6. **Export audio normalization.** Measure sample peaks after fades and
-   overlaps and apply optional gain with a shared or per-channel target.
-   This item can move earlier if export audio becomes a priority.
+6. **Export audio normalization — implemented.** Optional sample-peak gain
+   measures the rendered export window after fades and overlaps. Stereo channels
+   can use a shared gain or be normalized independently. Covered by the
+   [focused export comparisons](DEVELOPMENT.md#checks).
 7. **Playback controls and fullscreen.** Add the stereo peak meter, mute with
    volume recall, listening gain up to 200%, and fullscreen.
 

@@ -160,7 +160,8 @@ public:
     Q_INVOKABLE void removeGap(int index, int lane=0);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
-    Q_INVOKABLE void exportTo(const QUrl& destination,bool selected=false);
+    Q_INVOKABLE void exportTo(const QUrl& destination,bool selected=false,bool normalize=false,
+                              double level=-1.,bool independent=false);
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE QString formatTime(double seconds) const;
     Q_INVOKABLE void close();

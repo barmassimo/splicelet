@@ -1002,6 +1002,11 @@ int main(int argc, char** argv) {
                     } else if(phase==171&&phaseTime.elapsed()>150) {
                         auto* scope=window->findChild<QObject*>("exportScopeAll");
                         if(!scope||!scope->property("checked").toBool())throw std::runtime_error("Export did not default to All.");
+                        auto* normalize=window->findChild<QObject*>("normalizeAudioCheck");
+                        auto* level=window->findChild<QObject*>("normalizationLevel");
+                        if (!normalize || normalize->property("checked").toBool() ||
+                            !level || level->property("enabled").toBool() || level->property("text").toString() != "-1")
+                            throw std::runtime_error("Normalization defaults are incorrect.");
                         window->grabWindow().save(folder+"/export-options.png");
                         QTest::keyClick(window,Qt::Key_Escape);preview.selectClip(0);phaseTime.restart();phase=172;
                     } else if(phase==172&&phaseTime.elapsed()>150) {
@@ -1012,12 +1017,40 @@ int main(int argc, char** argv) {
                         if(!selected||!selected->isEnabled())throw std::runtime_error("Selected export is unavailable with selected clips.");
                         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,selected->mapToScene(QPointF(selected->width()/2,selected->height()/2)).toPoint());
                         if(!selected->property("checked").toBool())throw std::runtime_error("Cannot choose Selected export.");
+                        if (preview.hasAudio()) {
+                            auto* normalize = window->findChild<QQuickItem*>("normalizeAudioCheck");
+                            auto* level = window->findChild<QObject*>("normalizationLevel");
+                            auto* independent = window->findChild<QQuickItem*>("normalizeChannelsCheck");
+                            auto* proceed = window->findChild<QQuickItem*>("continueExportButton");
+                            auto* dialog = window->findChild<QObject*>("exportOptionsDialog");
+                            if (!normalize || !level || !independent || !proceed || !dialog)
+                                throw std::runtime_error("Normalization controls are missing.");
+                            const auto click = [&](QQuickItem* item) {
+                                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                    item->mapToScene({item->width()/2, item->height()/2}).toPoint());
+                            };
+                            click(normalize);
+                            click(independent);
+                            window->grabWindow().save(folder+"/normalize-export.png");
+                            level->setProperty("text", "-1,5");
+                            click(proceed);
+                            if (!level->property("enabled").toBool() || !independent->property("checked").toBool() ||
+                                !dialog->property("visible").toBool() || dialog->property("error").toString().isEmpty())
+                                throw std::runtime_error("Invalid normalization level was not rejected.");
+                        }
                         QTest::keyClick(window,Qt::Key_Escape);phaseTime.restart();phase=174;
                     } else if(phase==174&&phaseTime.elapsed()>150) {
                         QTest::keyClick(window,Qt::Key_E,Qt::ControlModifier);phaseTime.restart();phase=175;
                     } else if(phase==175&&phaseTime.elapsed()>150) {
                         auto* scope=window->findChild<QObject*>("exportScopeAll");
                         if(!scope||!scope->property("checked").toBool())throw std::runtime_error("Export scope was not reset to All.");
+                        auto* normalize=window->findChild<QObject*>("normalizeAudioCheck");
+                        auto* independent=window->findChild<QObject*>("normalizeChannelsCheck");
+                        auto* level=window->findChild<QObject*>("normalizationLevel");
+                        if (!normalize || normalize->property("checked").toBool() ||
+                            !independent || independent->property("checked").toBool() ||
+                            !level || level->property("text").toString() != "-1")
+                            throw std::runtime_error("Normalization options were not reset.");
                         QTest::keyClick(window,Qt::Key_Escape);
                         preview.exportTo(QUrl::fromLocalFile(folder+"/edited.mp4"));phase=18;
                     } else if(phase==18&&!preview.isExporting()) {

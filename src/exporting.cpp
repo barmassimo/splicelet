@@ -7,6 +7,8 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <numeric>
 #include <windows.h>
@@ -15,6 +17,34 @@ namespace exporting {
 namespace {
 QString number(double value,int decimals=12) {return QString::number(value,'f',decimals);}
 void error(const QString& text) {throw std::runtime_error(text.toStdString());}
+QString sixDecimals(double value) {
+    // Fixed decimal formatting rounds like the reference and accommodates finite dBFS inputs.
+    char buffer[320];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 6);
+    if (result.ec != std::errc{}) error("Could not format the normalization gain.");
+    return QString::fromLatin1(buffer, result.ptr - buffer);
+}
+QString normalizationFilter(const Normalization& settings, const std::array<double,2>& peaks) {
+    const auto target = std::min(settings.level, -.0001);
+    const auto gain = [&](double peak) {
+        return sixDecimals(peak == 0. ? 0. : target - sixDecimals(20. * std::log10(peak)).toDouble());
+    };
+    if (!settings.independent)
+        return QString("volume=%1dB:precision=double").arg(gain(std::max(peaks[0], peaks[1])));
+    return QString("aformat=sample_fmts=dbl,channelsplit=channel_layout=stereo[nl][nr];"
+                   "[nl]volume=%1dB:precision=double[nlg];"
+                   "[nr]volume=%2dB:precision=double[nrg];"
+                   "[nlg][nrg]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR")
+        .arg(gain(peaks[0]), gain(peaks[1]));
+}
+void mapAudio(QStringList& args, bool present, int input, const QString& filter) {
+    if (!present) {
+        args << "-an";
+        return;
+    }
+    args << "-map" << QString("%1:a:0").arg(input) << "-c:a" << "aac" << "-b:a" << "320k";
+    if (!filter.isEmpty()) args << "-af" << filter;
+}
 std::vector<edit::Part> visible(const Spec& spec) {
     std::vector<edit::Part> result;
     for(const auto& p:spec.parts)if(p.end.seconds()>spec.start+1e-6&&p.start.seconds()<spec.end-1e-6)result.push_back(p);
@@ -94,7 +124,7 @@ void addInput(QStringList& args,const media::Index& source,const edit::Part* par
     args << "-i" << QString::fromStdString(source.path);
 }
 QStringList compositeCommand(const Spec& spec,const QString& executable,const QString& pcm,
-                             const QString& rendered,const QString& transitions) {
+                             const QString& rendered,const QString& transitions,const QString& audioFilter) {
     QStringList args{executable,"-hide_banner","-v","error","-nostats","-n","-copyts"};
     const auto output = montage::canvas(spec.sources);
     const auto spans = montage::intervals(spec.parts,spec.duration);
@@ -156,8 +186,7 @@ QStringList compositeCommand(const Spec& spec,const QString& executable,const QS
     filter += labels.size()==1 ? "null" : QString("interleave=nb_inputs=%1:duration=longest").arg(labels.size());
     filter += QString(",trim=start=%1:end=%2,setpts=PTS-%1/TB[v]").arg(number(spec.start)).arg(number(spec.end));
     args << "-filter_complex" << filter << "-map" << "[v]";
-    if (audio) args << "-map" << QString("%1:a:0").arg(inputCount) << "-c:a" << "aac" << "-b:a" << "320k";
-    else args << "-an";
+    mapAudio(args, audio, inputCount, audioFilter);
     int64_t denominator = 1;
     auto addBase = [&](int64_t base) {
         const int64_t factor = base/std::gcd(denominator,base);
@@ -197,8 +226,9 @@ QString validateDestination(const QString& source,const QString& destination) {
     if(dest.suffix().compare("mp4",Qt::CaseInsensitive)!=0)error("Choose a file name with the .mp4 extension.");
     return resolved;
 }
-QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered,const QString& transitions) {
-    if (composite(spec,edit::Lane::Video)) return compositeCommand(spec,executable,pcm,rendered,transitions);
+QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered,
+    const QString& transitions,const QString& audioFilter) {
+    if (composite(spec,edit::Lane::Video)) return compositeCommand(spec,executable,pcm,rendered,transitions,audioFilter);
     const auto& s=*spec.source;auto parts=visible(spec);int count=std::max(1,int(parts.size()));
     QStringList args{executable,"-hide_banner","-v","error","-nostats","-n","-copyts"};
     double tb=double(s.videoTimeBase.num)/s.videoTimeBase.den;
@@ -216,10 +246,10 @@ QStringList command(const Spec& spec,const QString& executable,const QString& pc
         }
         args<<"-i"<<QString::fromStdString(s.path);
     }
-    if(hasAudio(spec))args<<"-f"<<"f32le"<<"-ar"<<"48000"<<"-ac"<<"2"<<"-i"<<pcm;
+    const bool audio = hasAudio(spec);
+    if(audio)args<<"-f"<<"f32le"<<"-ar"<<"48000"<<"-ac"<<"2"<<"-i"<<pcm;
     args<<"-filter_complex"<<graph(spec,parts)+"[v]"<<"-map"<<"[v]";
-    if(hasAudio(spec))args<<"-map"<<QString("%1:a:0").arg(count)<<"-c:a"<<"aac"<<"-b:a"<<"320k";
-    else args<<"-an";
+    mapAudio(args, audio, count, audioFilter);
     args<<"-c:v"<<"libx264"<<"-preset"<<"veryfast"<<"-crf"<<"18"<<"-pix_fmt"<<"yuv420p"<<"-threads"<<"4"
         <<"-fps_mode"<<"vfr"<<"-enc_time_base:v"<<QString("1:%1").arg(s.video?s.videoTimeBase.den:s.audioRate)
         <<"-t"<<number(spec.end-spec.start,9)<<"-movflags"<<"+faststart"<<"-stats_period"<<"0.2"<<"-progress"<<"pipe:1"<<rendered;
@@ -230,6 +260,8 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
     QString directory,parent;Result result;
     try {
         if(!spec.source||(spec.parts.empty()&&spec.partsFor(edit::Lane::Audio).empty())||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
+        if (spec.normalization && (!std::isfinite(spec.normalization->level) || spec.normalization->level > 0.))
+            error("Normalization level must be a finite number less than or equal to 0 dBFS.");
         if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
         QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
         if (spec.activeSources) {
@@ -244,6 +276,7 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
         if(!temp.isValid())error("Could not create the export temporary directory.");
         directory=temp.path();QString pcm=directory+"/audio.f32le",rendered=directory+"/render.mp4";
         QString transitions;
+        QString audioFilter;
         if (composite(spec,edit::Lane::Video) && hasProcessedVideo(spec)) {
             transitions = directory + "/video-effects.nut";
             if (progress) progress(0.,"Preparing transitions...");
@@ -253,8 +286,17 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
             QFile file(pcm);
             if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly))error("Cannot create temporary PCM.");
             int64_t total=std::max<int64_t>(1,int64_t(std::nearbyint(spec.end*48000))-int64_t(std::nearbyint(spec.start*48000))),written=0;
+            std::array<double,2> peaks{};
             auto stale = [&]{return cancelled.load();};
             auto write = [&](std::vector<float>&& samples) {
+                if (spec.normalization) {
+                    for (size_t sample = 0; sample < samples.size(); ++sample) {
+                        const double value = samples[sample];
+                        if (!std::isfinite(value)) error("Audio contains non-finite samples.");
+                        auto& peak = peaks[sample % 2];
+                        peak = std::max(peak, std::abs(value));
+                    }
+                }
                 auto bytes=qint64(samples.size()*sizeof(float));
                 if(file.write(reinterpret_cast<const char*>(samples.data()),bytes)!=bytes)error("Cannot write temporary PCM.");
                 written+=int64_t(samples.size()/2);
@@ -266,9 +308,10 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
             else
                 montage::audio(*spec.source,spec.partsFor(edit::Lane::Audio),spec.duration,spec.start,spec.end,stale,write);
             if(!file.flush())error("Cannot flush temporary PCM.");
+            if (!cancelled && spec.normalization) audioFilter = normalizationFilter(*spec.normalization, peaks);
         }
         if(!cancelled) {
-            auto args=command(spec,executable,pcm,rendered,transitions);args.removeFirst();QProcess process;
+            auto args=command(spec,executable,pcm,rendered,transitions,audioFilter);args.removeFirst();QProcess process;
             process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* arguments){arguments->flags|=CREATE_NO_WINDOW;});
             process.setStandardErrorFile(directory+"/ffmpeg.log");process.start(executable,args);
             if(!process.waitForStarted(5000))error("Could not start FFmpeg: "+process.errorString());

@@ -842,7 +842,7 @@ QUrl Preview::suggestedExportUrl() const {
     QFileInfo file(QString::fromStdString(primarySource()->path));
     return QUrl::fromLocalFile(file.dir().filePath(file.completeBaseName()+"_exported.mp4"));
 }
-void Preview::exportTo(const QUrl& destination,bool selected) {
+void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,double level,bool independent) {
     if(exporting_||importing_||!hasClips()||!destination.isLocalFile())return;
     try {
         double start=0,end=duration();
@@ -850,6 +850,7 @@ void Preview::exportTo(const QUrl& destination,bool selected) {
         const auto& primary = primarySource();
         auto path=exporting::validateDestination(QString::fromStdString(primary->path),destination.toLocalFile());
         exporting::Spec spec{primary,timeline_->parts(),duration(),start,end,sources_};
+        if (normalize) spec.normalization = exporting::Normalization{level,independent};
         if (!lanesLinked()) spec.audioParts = timeline_->parts(edit::Lane::Audio);
         spec.activeSources = timeline_->sourceOrder();
         if(exportThread_.joinable())exportThread_.join();

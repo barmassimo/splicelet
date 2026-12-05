@@ -79,6 +79,18 @@ def main():
                           trim(1,'left',2),split(3),trim(2,'left',2.25),trim(0,'right',2.5),
                           undo,undo,trim(0,'right',2.5),trim(0,'right',4)],
             'exports':[{'name':'all.mp4'},{'name':'overlap.mp4','start':2.1,'end':2.4}]}),
+        ('normalize-audio',av_path,{'operations':middle,'render':False,
+            'exports':[{'name':'shared.mp4','normalize':True},
+                       {'name':'independent.mp4','normalize':True,'independent':True,'level':0},
+                       {'name':'attenuated.mp4','normalize':True,'level':-24.5},
+                       {'name':'silence.mp4','normalize':True,'independent':True,'start':.9,'end':1.4},
+                       {'name':'invalid-level.mp4','normalize':True,'level':1},
+                       {'name':'cancel-normalized.mp4','normalize':True,'cancelAt':.01}]}),
+        ('normalize-crossfade',av_path,{'composition':True,'render':False,
+            'operations':[split(2),trim(0,'right',2.5),select(0),{'op':'fade','lane':'audio','out':1.25},
+                          select(1),{'op':'fade','lane':'audio','in':1.25}],
+            'exports':[{'name':'overlap.mp4','normalize':True,'level':-3.5,'start':2.1,'end':2.4},
+                       {'name':'selected.mp4','normalize':True,'independent':True,'selected':True}]}),
         ('crossfade-invalid-placement',av_path,{'composition':True,'render':False,
             'operations':[append(alternate),move(1,.25),move(1,2.5),append(ntsc),
                           move(2,3),move(2,4.25),split(4.75),undo,redo],
@@ -184,6 +196,10 @@ def main():
                 elif kind=='move':tracks.move_selection(op['index'],op['position'])
                 elif kind=='split':tracks.split_at(op['position'])
                 elif kind=='trim':tracks.resize(op['index'],op['side'],op['position'])
+                elif kind=='fade':
+                    for lane in (('audio','video') if not op.get('lane') else (op['lane'],)):
+                        for side in ('in','out'):
+                            tracks.set_fade(f'{lane}_{side}',op.get(side,0.))
                 elif kind=='select':tracks.select(op['index'],op.get('toggle',False),op.get('extend',False))
                 elif kind=='delete':tracks.delete_selected()
                 elif kind=='gap':tracks.remove_gap(op['index'])
@@ -215,10 +231,11 @@ def main():
             export_results=[]
             for i,options in enumerate(settings.get('exports',[])):
                 actual=native['exports'][i]
-                expected='cancelled' if 'cancelAt' in options else 'error' if options.get('race') or options.get('destination') or (name=='safety' and i==1) or not parts else 'success'
+                invalid_level=options.get('normalize') and options.get('level',-1)>0
+                expected='cancelled' if 'cancelAt' in options else 'error' if invalid_level or options.get('race') or options.get('destination') or (name=='safety' and i==1) or not parts else 'success'
                 assert actual['state']==expected,(options,actual)
                 if expected!='success':
-                    if 'cancelAt' in options:assert not (case/'native'/options['name']).exists()
+                    if 'cancelAt' in options or invalid_level:assert not (case/'native'/options['name']).exists()
                     if options.get('race'):assert (case/'native'/options['name']).read_bytes()==b'racing destination'
                     continue
                 if options.get('snapshotEdit'):assert actual['snapshotEdited']
@@ -231,7 +248,9 @@ def main():
                 spec=ExportSpec(str(path),0,len(pts),pts[0],pts[-1]+1,
                     base,source.origin,metadata['audio_timeline'],parts=parts,
                     timeline_start=start,timeline_end=end,audio_parts=parts,audio_effects=tracks.video.effect_spans(),video_effects=tracks.video.effect_spans(),
-                    fps=source.fps,width=source.width,height=source.height,source_pts=pts,sources=sources)
+                    fps=source.fps,width=source.width,height=source.height,source_pts=pts,sources=sources,
+                    normalize_audio=options.get('normalize',False),normalization_level=options.get('level',-1.),
+                    normalize_channels_independently=options.get('independent',False))
                 task=ExportTask();python_path=case/('python-'+options['name'])
                 state,message=task._execute(spec,python_path)
                 assert state=='success',message

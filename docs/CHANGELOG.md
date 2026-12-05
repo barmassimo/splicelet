@@ -26,6 +26,8 @@
   append, independent row ordering, and undoable removal of unused sources.
 - Background source waveforms and keyframe thumbnails with a persistent preview
   cache and per-project waveform zoom.
+- Optional sample-peak audio normalization in MP4 export, with a shared stereo
+  gain or independent channel gains.
 
 ### Fixed
 

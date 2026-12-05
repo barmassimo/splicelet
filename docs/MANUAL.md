@@ -174,6 +174,14 @@ selected clips across both lanes, including gaps and any intervening clips.
 The export renders both lanes within that window. At least one clip is required
 in either lane. The suggested name is `<source>_exported.mp4`.
 
+**Normalize audio** is off by default. When enabled, **Level** defaults to
+**−1 dBFS** and accepts finite values at or below 0 using a decimal point.
+It measures sample peaks in the export window after fades and crossfades.
+By default both stereo channels receive the same gain. **Normalize stereo channels
+independently** can change the stereo balance. Silent channels stay silent.
+The level targets PCM sample peaks before AAC encoding. Preview volume and
+project data are unaffected.
+
 Export produces a new MP4 using H.264 CRF 18 / veryfast / yuv420p and, when audio
 is present, stereo 48 kHz AAC at 320 kbit/s. Missing video becomes black; gaps
 contain black/silence. Existing destinations and source aliases are rejected.
@@ -186,8 +194,7 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Export normalization is outside this prototype. Listening volume resets on
-restart. Use the existing launcher;
+Listening volume resets on restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

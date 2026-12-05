@@ -13,7 +13,6 @@ ApplicationWindow {
     property bool allowClose: false
     property bool pendingClosing: false
     property var pendingAction: null
-    property bool exportSelected: false
     readonly property bool fileDialogsClosed: !preview.openingProject && !picker.visible
         && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
         && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !spaceDialog.visible
@@ -351,21 +350,104 @@ ApplicationWindow {
         }
     }
     Dialog {
-        id:exportOptions;objectName:"exportOptionsDialog";anchors.centerIn:parent;modal:true;width:320;title:"Export video";standardButtons:Dialog.Ok|Dialog.Cancel
-        onOpened:allScope.checked=true
-        Column {
-            spacing:12
-            RadioButton {id:allScope;objectName:"exportScopeAll";text:"All";checked:true}
-            RadioButton {id:selectedScope;objectName:"exportScopeSelected";text:"Selected";enabled:preview.selectionCount>0}
-            Label {text:"MP4 · H.264 / AAC";color:root.mutedInk}
+        id: exportOptions
+        objectName: "exportOptionsDialog"
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(root.width - 48, 480)
+        title: "Export video"
+        property bool selected: false
+        property bool normalize: false
+        property real level: -1
+        property bool independent: false
+        property string error: ""
+        onOpened: {
+            allScope.checked = true
+            normalizeAudio.checked = false
+            independentChannels.checked = false
+            normalizeLevel.text = "-1"
+            error = ""
         }
-        onAccepted:{root.exportSelected=selectedScope.checked;savePicker.open()}
+        function continueExport() {
+            const text = normalizeLevel.text.trim()
+            const value = Number(text)
+            const enabled = normalizeAudio.enabled && normalizeAudio.checked
+            if (enabled && (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) || !Number.isFinite(value) || value > 0)) {
+                error = "Enter a level at or below 0 dBFS using a decimal point."
+                normalizeLevel.forceActiveFocus()
+                return
+            }
+            selected = selectedScope.checked
+            normalize = enabled
+            level = enabled ? value : -1
+            independent = enabled && independentChannels.checked
+            accept()
+            savePicker.open()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                RadioButton { id: allScope; objectName: "exportScopeAll"; text: "All" }
+                RadioButton { id: selectedScope; objectName: "exportScopeSelected"; text: "Selected"; enabled: preview.selectionCount > 0 }
+            }
+            Label { text: "MP4 · H.264 / AAC"; color: root.mutedInk }
+            CheckBox {
+                id: normalizeAudio
+                objectName: "normalizeAudioCheck"
+                text: "Normalize audio"
+                enabled: preview.hasAudio
+                onToggled: if (!checked) exportOptions.error = ""
+            }
+            ColumnLayout {
+                Layout.leftMargin: 24
+                Layout.fillWidth: true
+                enabled: normalizeAudio.checked && normalizeAudio.enabled
+                opacity: enabled ? 1 : .4
+                RowLayout {
+                    Label { text: "Level" }
+                    TextField {
+                        id: normalizeLevel
+                        objectName: "normalizationLevel"
+                        Layout.preferredWidth: 90
+                        selectByMouse: true
+                        Accessible.name: "Normalization level in dBFS"
+                        onAccepted: exportOptions.continueExport()
+                        onTextEdited: exportOptions.error = ""
+                    }
+                    Label { text: "dBFS"; color: root.mutedInk }
+                }
+                CheckBox {
+                    id: independentChannels
+                    objectName: "normalizeChannelsCheck"
+                    text: "Normalize stereo channels independently"
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: exportOptions.error.length > 0
+                text: exportOptions.error
+                color: theme.error
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: "Cancel"; onClicked: exportOptions.reject() }
+                Button {
+                    objectName: "continueExportButton"
+                    text: "Continue"
+                    highlighted: true
+                    onClicked: exportOptions.continueExport()
+                }
+            }
+        }
     }
     FileDialog {
-        id:savePicker;title:"Export video";fileMode:FileDialog.SaveFile;defaultSuffix:"mp4"
+        id:savePicker; objectName:"exportVideoDialog"; title:"Export video";fileMode:FileDialog.SaveFile;defaultSuffix:"mp4"
         onVisibleChanged:if(visible)currentFile=preview.suggestedExportUrl
         options:FileDialog.DontConfirmOverwrite;nameFilters:["MP4 video (*.mp4)"]
-        onAccepted:preview.exportTo(selectedFile,root.exportSelected)
+        onAccepted:preview.exportTo(selectedFile,exportOptions.selected,exportOptions.normalize,
+                                    exportOptions.level,exportOptions.independent)
     }
     DropArea {
         objectName: "fileImportDropArea"
