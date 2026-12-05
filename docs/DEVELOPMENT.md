@@ -120,18 +120,32 @@ $sourcesSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/sources-smoke-' + 
 & .\artifacts\build\Release\splicelet-cpp.exe --smoke-test --sources-smoke --muted --output $sourcesSmokeOutput '<first media>' '<second media>' '<third media>'
 ```
 
-The smoke exercises batch cancellation, file drop with an unreadable file,
-catalog reorder, placement on independent lanes, append, removal and retryable
-Undo. Its output includes Sources panel screenshots and a copy of the third
-file used to test restore.
+The Sources smoke exercises batch cancellation, file drop with an unreadable
+file, catalog reorder, placement on independent lanes, append, removal and
+retryable Undo. Its output includes Sources panel screenshots and a copy of
+the third file used to test restore.
+
+For a focused project smoke, pass three local media files. The first needs
+video, and the second needs audio and video and at least three seconds of media.
+
+```powershell
+. .\scripts\runtime.ps1
+$projectSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/project-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet-cpp.exe --project-smoke --muted --output $projectSmokeOutput '<first media>' '<second media>' '<third media>'
+```
+
+The project smoke checks the save/reopen round trip, recent projects, saved-state
+tracking, shortcuts, unsaved prompts, and opening cancellation. It also checks
+that a Python project, a malformed timeline and a missing source leave the
+current project intact. The smoke isolates recent-project settings and puts
+the project files in its output folder.
 
 ## Limits and distribution
 
 No full-editor, high-resolution, sustained playback, HDR/color-management or
-clean-machine distribution equivalence has been established. Existing project
-files are not opened by this prototype. The Python application and its export
-processing remain unchanged. Exact-time overflow is reported rather than silently
-rounded; arbitrary-precision Python timing equivalence outside the tested range
+clean-machine distribution equivalence has been established. Projects created
+by the Python application require that application. Exact-time overflow is
+reported rather than silently rounded; arbitrary-precision Python timing equivalence outside the tested range
 has not been established. Windows x64 MSVC intrinsics implement checked wide
 intermediates; ARM and other compiler targets are not supported.
 

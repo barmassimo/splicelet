@@ -13,12 +13,15 @@ ApplicationWindow {
     property bool pendingClosing: false
     property var pendingAction: null
     property bool exportSelected: false
-    readonly property bool transportKeysEnabled: !picker.visible&&!savePicker.visible&&!exportOptions.visible&&!discardDialog.visible&&!about.visible&&!properties.editing
+    readonly property bool transportKeysEnabled: !preview.openingProject && !picker.visible
+        && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
+        && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !properties.editing
+    readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
     Theme { id: theme; dark: root.dark }
     visible: true
     width: 1120; height: 790
     minimumWidth: 760; minimumHeight: 560
-    title: "Splicelet C++ — " + preview.sourceName + (preview.dirty ? " *" : "")
+    title: "Splicelet C++ — " + preview.projectName + (preview.dirty ? " *" : "")
     font.family: "Segoe UI"
     color: theme.window
     palette.window: theme.surface
@@ -58,16 +61,59 @@ ApplicationWindow {
     }
     function choose() { picker.open() }
     function importSources(urls) {
-        if (preview.exporting)
+        if (preview.exporting || preview.openingProject)
             return
         preview.importUrls(urls)
         sideTabs.currentIndex = 1
     }
-    onClosing: function(close) {
-        if (!allowClose && (preview.dirty||preview.exporting)) {
-            close.accepted=false;pendingClosing=true
-            pendingAction=function(){allowClose=true;root.close()};discardDialog.open()
+    function requestProjectAction(action, closing) {
+        if (preview.dirty || (closing && preview.exporting)) {
+            pendingAction = action
+            pendingClosing = closing
+            discardDialog.open()
+        } else {
+            action()
         }
+    }
+    function clearPending() {
+        pendingAction = null
+        pendingClosing = false
+    }
+    function finishPending() {
+        const action = pendingAction
+        clearPending()
+        if (action) action()
+    }
+    function saveCurrent(asNew) {
+        if (asNew || preview.projectUrl.toString() === "")
+            projectSavePicker.open()
+        else if (preview.saveProject(preview.projectUrl))
+            finishPending()
+        else
+            clearPending()
+    }
+    onClosing: function(close) {
+        if (!allowClose && (preview.dirty || preview.exporting)) {
+            close.accepted = false
+            requestProjectAction(function() { allowClose = true; root.close() }, true)
+        }
+    }
+    Action {
+        id: openProjectAction
+        text: "Open project…"; shortcut: "Ctrl+O"; enabled: root.canOpenProject
+        onTriggered: root.requestProjectAction(function() { projectPicker.open() }, false)
+    }
+    Action {
+        id: saveProjectAction
+        text: "Save project"; shortcut: "Ctrl+S"
+        enabled: preview.canSaveProject && root.transportKeysEnabled
+        onTriggered: root.saveCurrent(false)
+    }
+    Action {
+        id: saveProjectAsAction
+        text: "Save project as…"; shortcut: "Ctrl+Shift+S"
+        enabled: preview.canSaveProject && root.transportKeysEnabled
+        onTriggered: root.saveCurrent(true)
     }
     Action { id:splitAction;text:"Split";shortcut:"C";enabled:preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.cut() }
     Action { id:unlinkAudioAction;objectName:"unlinkAudioAction";text:"Unlink audio";enabled:preview.lanesLinked&&preview.hasAudio&&preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.unlinkAudio() }
@@ -77,7 +123,33 @@ ApplicationWindow {
     Action { id:redoAction;text:"Redo";shortcut:"Ctrl+Shift+Z";enabled:preview.canRedo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.redo() }
     Action { id:exportAction;text:"Export video…";shortcut:"Ctrl+E";enabled:preview.hasClips&&!preview.exporting&&!preview.importing&&root.transportKeysEnabled;onTriggered:exportOptions.open() }
     menuBar: MenuBar {
-        Menu {title:"File";MenuItem{text:"Import sources…";enabled:!preview.exporting;onTriggered:root.choose()} MenuItem{action:exportAction}}
+        Menu {
+            title: "File"
+            MenuItem { action: openProjectAction }
+            Menu {
+                id: recentMenu
+                title: "Open recent project"
+                enabled: root.canOpenProject && preview.recentProjects.length > 0
+                Instantiator {
+                    model: preview.recentProjects
+                    delegate: MenuItem {
+                        required property string modelData
+                        text: modelData
+                        onTriggered: {
+                            const path = modelData
+                            root.requestProjectAction(function() { preview.openRecentProject(path) }, false)
+                        }
+                    }
+                    onObjectAdded: (index, item) => recentMenu.insertItem(index, item)
+                    onObjectRemoved: (index, item) => recentMenu.removeItem(item)
+                }
+            }
+            MenuItem { action: saveProjectAction }
+            MenuItem { action: saveProjectAsAction }
+            MenuSeparator {}
+            MenuItem { text: "Import sources…"; enabled: !preview.exporting && !preview.openingProject; onTriggered: root.choose() }
+            MenuItem { action: exportAction }
+        }
         Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction} MenuSeparator{} MenuItem{action:unlinkAudioAction}}
     }
     Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled&&!preview.exporting;onActivated: root.choose() }
@@ -94,13 +166,62 @@ ApplicationWindow {
         nameFilters: ["Media files (*.mp4 *.mkv *.mov *.avi *.webm *.wav *.mp3 *.flac *.m4a *.ogg)", "All files (*)"]
         onAccepted: root.importSources(selectedFiles)
     }
+    FileDialog {
+        id: projectPicker
+        title: "Open project"
+        nameFilters: ["Splicelet project (*.splicelet)"]
+        onAccepted: preview.openProject(selectedFile)
+    }
+    FileDialog {
+        id: projectSavePicker
+        title: "Save project as"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "splicelet"
+        nameFilters: ["Splicelet project (*.splicelet)"]
+        onVisibleChanged: if (visible && preview.projectUrl.toString() !== "") currentFile = preview.projectUrl
+        onAccepted: {
+            if (preview.saveProject(selectedFile)) root.finishPending()
+            else root.clearPending()
+        }
+        onRejected: root.clearPending()
+    }
     Dialog {
-        id:discardDialog;objectName:"discardChangesDialog";anchors.centerIn:parent;modal:true;title:preview.dirty?"Discard project changes?":"Stop export?"
+        id: discardDialog
+        objectName: "discardChangesDialog"
+        anchors.centerIn: parent
+        modal: true
+        title: preview.dirty ? "Unsaved project" : "Stop export?"
         width:Math.min(440,root.width-40)
-        Label {wrapMode:Text.Wrap;text:(preview.dirty?"Discard changes to the sources and timeline?":"")+(root.pendingClosing&&preview.exporting?" Closing will cancel the active export.":"")}
-        footer:DialogButtonBox {standardButtons:DialogButtonBox.Discard|DialogButtonBox.Cancel
-            onDiscarded:{discardDialog.close();let action=root.pendingAction;root.pendingAction=null;if(action)action()}
-            onRejected:{discardDialog.close();root.pendingAction=null}
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: (preview.dirty ? "Save changes to the current project?" : "")
+                + (root.pendingClosing && preview.exporting ? " Closing will cancel the active export." : "")
+        }
+        standardButtons: Dialog.Discard | Dialog.Cancel | (preview.dirty ? Dialog.Save : 0)
+        onOpened: {
+            if (preview.dirty) standardButton(Dialog.Save).enabled = Qt.binding(function() { return preview.canSaveProject })
+        }
+        onAccepted: root.saveCurrent(false)
+        onDiscarded: { close(); root.finishPending() }
+        onRejected: root.clearPending()
+    }
+    Dialog {
+        id: projectErrorDialog
+        objectName: "projectErrorDialog"
+        property string message
+        title: "Project error"
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(480,root.width-40)
+        standardButtons: Dialog.Ok
+        Label { width: parent.width; text: projectErrorDialog.message; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+    }
+    Connections {
+        target: preview
+        function onProjectError(message) {
+            projectErrorDialog.message = message
+            projectErrorDialog.open()
         }
     }
     Dialog {
@@ -123,7 +244,7 @@ ApplicationWindow {
     DropArea {
         objectName: "fileImportDropArea"
         anchors.fill: parent
-        enabled: !preview.exporting
+        enabled: !preview.exporting && !preview.openingProject
         onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
         onDropped: function(drop) {
             if (drop.hasUrls && drop.urls.length) {
@@ -227,8 +348,8 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             Label { text: preview.status; color: root.mutedInk; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 12 }
-            ProgressBar { visible: preview.importing; value: preview.progress; Layout.preferredWidth: 120 }
-            ActionButton { text: "Cancel import"; visible: preview.importing; onClicked: preview.cancelImport() }
+            ProgressBar { visible: preview.importing; indeterminate: preview.openingProject; value: preview.progress; Layout.preferredWidth: 120 }
+            ActionButton { text: preview.openingProject ? "Cancel opening" : "Cancel import"; visible: preview.importing; onClicked: preview.cancelImport() }
             ActionButton { text: "About"; onClicked: about.open(); flat: true }
         }
     }

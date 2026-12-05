@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QMediaDevices>
 #include <QMutexLocker>
+#include <QSettings>
 #include <QTransform>
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,8 @@ Preview::Preview(FrameProvider* provider, bool muted, QObject* parent) : QObject
     connect(&timer_, &QTimer::timeout, this, &Preview::tick);
     timer_.start(10);
     audioStatus_ = muted_ ? "Muted (wall clock)" : "No source";
+    recentProjects_ = QSettings().value("recentProjects").toStringList().mid(0,10);
+    connect(this,&Preview::exportChanged,this,&Preview::changed);
 }
 Preview::~Preview() { close(); }
 void Preview::close() {
@@ -85,15 +88,6 @@ void Preview::setVolume(double value) {
     if (sink_) sink_->setVolume(static_cast<float>(volume_));
     Q_EMIT changed();
 }
-std::optional<Preview::SourceIdentity> Preview::sourceIdentity(const QString& path) {
-    const std::filesystem::path file(path.toStdWString());
-    std::error_code error;
-    const auto size = std::filesystem::file_size(file,error);
-    if (error) return std::nullopt;
-    const auto modified = std::filesystem::last_write_time(file,error);
-    if (error) return std::nullopt;
-    return SourceIdentity{size,modified};
-}
 bool Preview::hasSourcePath(const QString& path) const {
     return timeline_ && std::ranges::any_of(timeline_->sourceOrder(),[&](size_t id) {
         return QString::fromStdString(sources_[id]->path).compare(path,Qt::CaseInsensitive) == 0;
@@ -101,7 +95,7 @@ bool Preview::hasSourcePath(const QString& path) const {
 }
 void Preview::open(const QUrl& url) { importUrls({url}); }
 void Preview::importUrls(const QList<QUrl>& urls) {
-    if (closed_ || exporting_ || urls.isEmpty()) return;
+    if (closed_ || exporting_ || openingProject_ || urls.isEmpty()) return;
     for (const auto& url : urls) {
         const QFileInfo file(url.toLocalFile());
         const auto path = url.isLocalFile() && file.isFile() ? file.canonicalFilePath() : QString{};
@@ -123,7 +117,7 @@ bool Preview::startNextImport() {
     const auto generation = ++importGeneration_;
     importing_ = true; progress_ = 0;
     status_ = "Indexing: " + QFileInfo(importPath_).fileName();
-    { std::lock_guard lock(mutex_); importJob_ = {{generation, importPath_.toStdString()}}; }
+    { std::lock_guard lock(mutex_); importJob_ = ImportJob{generation, importPath_.toStdString()}; }
     condition_.notify_all();
     return true;
 }
@@ -140,23 +134,181 @@ void Preview::cancelImport() {
     ++importGeneration_;
     { std::lock_guard lock(mutex_); importJob_.reset(); }
     importQueue_.clear(); importPath_.clear(); importErrors_.clear();
-    importing_ = false; progress_ = 0;
-    status_ = "Import cancelled."; condition_.notify_all(); Q_EMIT changed();
+    status_ = openingProject_ ? "Project opening cancelled." : "Import cancelled.";
+    importing_ = false; openingProject_ = false; progress_ = 0;
+    condition_.notify_all(); Q_EMIT changed();
+}
+QString Preview::projectName() const {
+    return projectUrl_.isEmpty() ? QString("Untitled") : QFileInfo(projectUrl_.toLocalFile()).completeBaseName();
+}
+void Preview::rememberProject(const QUrl& url) {
+    projectUrl_ = url;
+    const auto path = url.toLocalFile();
+    recentProjects_.removeIf([&](const QString& entry) { return entry.compare(path,Qt::CaseInsensitive) == 0; });
+    recentProjects_.prepend(path);
+    if (recentProjects_.size() > 10) recentProjects_.removeLast();
+    QSettings().setValue("recentProjects",recentProjects_);
+    Q_EMIT projectChanged();
+}
+void Preview::showProjectError(const QString& message) {
+    status_ = message;
+    Q_EMIT changed();
+    Q_EMIT projectError(message);
+}
+bool Preview::saveProject(const QUrl& url) {
+    if (!canSaveProject() || !url.isLocalFile()) return false;
+    const QFileInfo file(url.toLocalFile());
+    if (file.suffix().compare("splicelet",Qt::CaseInsensitive) != 0) {
+        showProjectError("Choose a project filename ending in .splicelet.");
+        return false;
+    }
+    try {
+        project::Document document;
+        document.timeline = timeline_->state();
+        document.sourceOrder = timeline_->sourceOrder();
+        const std::set<size_t> visible(document.sourceOrder.begin(),document.sourceOrder.end());
+        const std::filesystem::path destination(file.absoluteFilePath().toStdWString());
+        for (size_t id = 0; id < sources_.size(); ++id) {
+            const auto& index = *sources_[id];
+            const auto sourcePath = QString::fromStdString(index.path);
+            if (!sourcePath.isEmpty()) {
+                std::error_code error;
+                if (std::filesystem::equivalent(destination,std::filesystem::path(sourcePath.toStdWString()),error))
+                    throw std::runtime_error("A project file cannot replace a source file.");
+            }
+            project::Source record;
+            record.index.video = index.video;
+            record.index.audio = index.audio;
+            record.index.width = index.width;
+            record.index.height = index.height;
+            record.index.fps = index.fps;
+            record.index.videoTimeBase.den = index.videoTimeBase.den;
+            record.index.audioRate = index.audioRate;
+            if (visible.contains(id)) {
+                if (project::sourceIdentity(sourcePath) != sourceIdentities_[id])
+                    throw std::runtime_error(("Source is missing or has changed: " + sourcePath).toStdString());
+                record.index.path = index.path;
+                record.identity = sourceIdentities_[id];
+            }
+            document.sources.push_back(std::move(record));
+        }
+        project::write(file.absoluteFilePath(),document);
+        timeline_->markSaved();
+        rememberProject(QUrl::fromLocalFile(QFileInfo(file.absoluteFilePath()).canonicalFilePath()));
+        status_ = "Saved project: " + file.fileName();
+        Q_EMIT editChanged();
+        Q_EMIT changed();
+        return true;
+    } catch (const std::exception& error) {
+        showProjectError(QString::fromUtf8(error.what()));
+        return false;
+    }
+}
+void Preview::openRecentProject(const QString& path) {
+    openProject(QUrl::fromLocalFile(path));
+}
+void Preview::openProject(const QUrl& url) {
+    if (closed_ || exporting_ || importing_) return;
+    const QFileInfo file(url.toLocalFile());
+    const auto path = url.isLocalFile() && file.isFile() ? file.canonicalFilePath() : QString{};
+    if (path.isEmpty()) {
+        showProjectError("Cannot find project: " + url.toDisplayString(QUrl::PreferLocalFile));
+        return;
+    }
+    const auto id = ++importGeneration_;
+    openingProject_ = true;
+    importing_ = true;
+    progress_ = 0;
+    status_ = "Opening project: " + file.fileName();
+    { std::lock_guard lock(mutex_); importJob_ = ImportJob{id,path.toStdString(),true}; }
+    condition_.notify_all();
+    Q_EMIT changed();
+}
+void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    try {
+        const auto path = QString::fromStdString(job.path);
+        auto document = project::read(path);
+        const std::set<size_t> visible(document.sourceOrder.begin(),document.sourceOrder.end());
+        montage::Sources indexes;
+        std::vector<std::vector<edit::Time>> grids;
+        std::vector<std::optional<project::SourceIdentity>> identities;
+        for (auto& source : document.sources) {
+            if (stale()) return;
+            if (visible.contains(indexes.size()) != source.identity.has_value())
+                throw std::runtime_error("Invalid project source catalog.");
+            identities.push_back(source.identity);
+            if (!source.identity) {
+                // Removed slots still contribute to canvas and timing metadata.
+                indexes.push_back(std::make_shared<media::Index>(std::move(source.index)));
+                grids.emplace_back();
+                continue;
+            }
+            const auto sourcePath = QString::fromStdString(source.index.path);
+            const auto inspectIdentity = [&] {
+                if (project::sourceIdentity(sourcePath) != source.identity)
+                    throw std::runtime_error(("Source is missing or has changed: " + sourcePath).toStdString());
+            };
+            inspectIdentity();
+            auto index = std::make_shared<media::Index>(media::inspect(source.index.path,stale));
+            if (stale()) return;
+            grids.push_back(edit::Model(*index,stale).takeGrid());
+            inspectIdentity();
+            indexes.push_back(std::move(index));
+        }
+        auto timeline = std::make_shared<edit::Model>(indexes.front()->fps,std::move(grids),
+            std::move(document.sourceOrder),std::move(document.timeline));
+        if (stale()) return;
+        const auto ms = elapsed.elapsed();
+        QMetaObject::invokeMethod(this, [this,id=job.generation,path,ms,timeline=std::move(timeline),
+            indexes=std::move(indexes),identities=std::move(identities)]() mutable {
+            if (id != importGeneration_ || closed_) return;
+            timeline_ = std::move(timeline);
+            sources_ = std::move(indexes);
+            sourceIdentities_ = std::move(identities);
+            source_ = sources_.front();
+            importing_ = false;
+            openingProject_ = false;
+            progress_ = 1;
+            importMs_ = double(ms);
+            setupSink();
+            request(0,false);
+            rememberProject(QUrl::fromLocalFile(path));
+            status_ = "Opened project: " + QFileInfo(path).fileName();
+            Q_EMIT sourcesChanged();
+            Q_EMIT editChanged();
+            Q_EMIT changed();
+        }, Qt::QueuedConnection);
+    } catch (const std::exception& error) {
+        if (stale()) return;
+        QMetaObject::invokeMethod(this, [this,id=job.generation,message=QString::fromUtf8(error.what())] {
+            if (id != importGeneration_ || closed_) return;
+            importing_ = false;
+            openingProject_ = false;
+            progress_ = 0;
+            showProjectError(message);
+        }, Qt::QueuedConnection);
+    }
 }
 void Preview::runImport(std::stop_token stop) {
     while (!stop.stop_requested()) {
-        std::pair<uint64_t,std::string> job;
+        ImportJob job;
         { std::unique_lock lock(mutex_);
           condition_.wait(lock, [&] { return stop.stop_requested() || importJob_.has_value(); });
           if (stop.stop_requested()) return;
           job = std::move(*importJob_); importJob_.reset(); }
-        auto stale = [&] { return stop.stop_requested() || job.first != importGeneration_.load(); };
+        auto stale = [&] { return stop.stop_requested() || job.generation != importGeneration_.load(); };
+        if (job.project) {
+            loadProject(job,stale);
+            continue;
+        }
         QElapsedTimer elapsed; elapsed.start();
         try {
-            const auto path = QString::fromStdString(job.second);
-            const auto identity = sourceIdentity(path);
+            const auto path = QString::fromStdString(job.path);
+            const auto identity = project::sourceIdentity(path);
             if (!identity) throw std::runtime_error("The source file is unavailable.");
-            auto index = std::make_shared<media::Index>(media::inspect(job.second, stale, [this,id=job.first](double progress) {
+            auto index = std::make_shared<media::Index>(media::inspect(job.path, stale, [this,id=job.generation](double progress) {
                 QMetaObject::invokeMethod(this, [this,id,progress] {
                     if (id != importGeneration_ || closed_) return;
                     progress_ = progress; Q_EMIT changed();
@@ -165,9 +317,9 @@ void Preview::runImport(std::stop_token stop) {
             if (stale()) continue;
             auto timeline=std::make_shared<edit::Model>(*index,stale);
             if (stale()) continue;
-            if (sourceIdentity(path) != identity) throw std::runtime_error("The source file changed during indexing.");
+            if (project::sourceIdentity(path) != identity) throw std::runtime_error("The source file changed during indexing.");
             const auto ms = elapsed.elapsed();
-            QMetaObject::invokeMethod(this, [this,id=job.first,index,timeline,identity=*identity,ms] {
+            QMetaObject::invokeMethod(this, [this,id=job.generation,index,timeline,identity,ms] {
                 if (id != importGeneration_ || closed_) return;
                 const auto name = QFileInfo(importPath_).fileName();
                 try {
@@ -199,7 +351,7 @@ void Preview::runImport(std::stop_token stop) {
             }, Qt::QueuedConnection);
         } catch (const std::exception& error) {
             if (stale()) continue;
-            QMetaObject::invokeMethod(this, [this,id=job.first,message=QString::fromUtf8(error.what())] {
+            QMetaObject::invokeMethod(this, [this,id=job.generation,message=QString::fromUtf8(error.what())] {
                 if (id != importGeneration_ || closed_) return;
                 importErrors_.append("Import failed for " + QFileInfo(importPath_).fileName() + ": " + message);
                 finishImport({});
@@ -488,7 +640,7 @@ void Preview::applyHistory(bool redo) {
     if (source && exporting_) return;
     if (source && !redo) {
         const auto path = QString::fromStdString(sources_[*source]->path);
-        const auto identity = sourceIdentity(path);
+        const auto identity = project::sourceIdentity(path);
         if (identity != sourceIdentities_[*source] || hasSourcePath(path)) {
             const auto reason = !identity ? "The source is unavailable."
                 : *identity != sourceIdentities_[*source] ? "The file has changed since import."

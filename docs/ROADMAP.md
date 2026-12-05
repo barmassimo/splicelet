@@ -9,10 +9,16 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    drag, double-click or the append button. Rows can be reordered and unused
    sources can be removed and restored through Undo. Covered by the
    [focused Sources smoke](DEVELOPMENT.md#checks).
-2. **Save and open projects.** Add Save, Save As, Open, recent projects and
-   save/discard/cancel prompts. Use existing Python `.splicelet` projects to
-   verify source identity, gaps, trim reserves, compound clips and lane modes.
-   Establish how compound fades can round-trip before promising compatibility.
+2. **Save and open projects — implemented.** Save, Save As, Open, recent
+   projects and save/discard/cancel prompts use a native C++ format with the
+   `.splicelet` extension. Reopening preserves source identity, gaps, trim
+   reserves, compound clips and their fades, and lane modes. The application
+   directs users to Python when they open a Python project. See the [focused
+   project smoke](DEVELOPMENT.md#checks).
+   - **Persistent source index cache — pending.** Save media indexes across
+     sessions and reuse them when opening projects with unchanged sources.
+     Rebuild indexes when a cache entry is missing, invalid or incompatible.
+     Verify that cached and freshly built indexes produce the same timing.
 3. **Editing commands.** Add duplicate via D and Ctrl-drag, clip names, and
    explicit space at the beginning and end of the project.
 4. **Timeline navigation and selection.** Add zoom and fit, panning and
@@ -31,4 +37,3 @@ Two editing differences need agreement before changing accepted behavior.
 Python can create a crossfade by trimming into a neighbor, while the C++ trim
 stops at the adjacent clip. In Python, the Properties controls edit the outer
 component fades of a joined clip. In C++, they span the entire joined clip.
-The latter difference also affects project interchange in item 2.

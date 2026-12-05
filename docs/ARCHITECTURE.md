@@ -60,9 +60,10 @@ Delete leaves gaps unless both lanes are empty. Explicit gap removal shifts
 clips on the edited lane and can shorten the shared extent, bounded by the
 other lane's final clip. Snapshots preserve both lists, link mode, active lane,
 selection, IDs and bounds. New edits invalidate Redo. Dirty state ignores
-selection and clears when the montage and source library match their initial
-state. Source IDs index append-only grids and media indexes. The visible catalog
-has a separate order. Removal keeps its grid and index available for history
+selection and clears when the montage and source library match the saved state
+or the initial state of an untitled project. Source IDs index append-only grids
+and media indexes. The visible catalog has a separate order. Removal keeps
+its grid and index available for history
 and preserves the first video canvas. Undo/Redo interleaves catalog removals
 with timeline snapshots. Import and row reorder are outside Undo.
 
@@ -91,6 +92,13 @@ successful import initializes the timeline; later imports register additional
 grids independently of clip placement. Cancellation drops queued files and
 retains completed imports. Undo of a removal validates the cached file identity
 before making the source visible again.
+
+Project files use versioned JSON with exact rational times and a C++ format
+identifier. Saves publish atomically. The import worker stages an open by
+checking source identities and rebuilding grids before validating the timeline.
+Only a current, successful open replaces the live state. Removed source slots
+retain canvas and timing metadata so they need no media file on reopen. Undo
+history starts over when a project is reopened.
 
 Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
 pending request. Video queues at most six frames; audio

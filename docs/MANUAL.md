@@ -26,6 +26,30 @@ The first imported video sets the project canvas. Library reordering and
 removal preserve it. Audio-only sources contribute black video, and video
 without audio contributes silence.
 
+## Projects
+
+| Action | Control |
+|---|---|
+| Open project | **File > Open project…** or **Ctrl+O** |
+| Reopen a recent project | **File > Open recent project** |
+| Save project | **File > Save project** or **Ctrl+S** |
+| Save under a new name | **File > Save project as…** or **Ctrl+Shift+S** |
+
+The first save asks for a filename. C++ project files use the `.splicelet`
+extension and a native format. Opening a Python project shows a message directing
+you to the Python application. You can also pass a C++ project path to the
+launcher in place of a media path.
+
+Projects reference local media by absolute path. Keep the sources at those
+locations. If a source is missing or has changed, opening reports the problem
+and keeps the current project available. Reopening restores the source order,
+canvas, gaps, trim reserves, joined clips, fades, and lane modes. Playback
+starts paused at the beginning, with a fresh selection and undo history.
+
+When opening another project or closing with unsaved edits, choose **Save**,
+**Discard**, or **Cancel**. Undo and Redo update the unsaved marker against the
+last saved timeline and source library. Export produces a rendered MP4.
+
 ## Playback
 
 | Action | Control |
@@ -83,10 +107,7 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
   and the timeline shortens.
 - **Ctrl+Z** undoes an edit; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
 
-Editing retains the current playback/paused state when clips remain. Changes
-are session-only. Closing prompts before discarding project changes. Returning
-to the initial montage and source library clears the unsaved marker. Export does
-not save an editable project.
+Editing retains the current playback/paused state when clips remain.
 
 ## Independent lanes
 
@@ -122,8 +143,8 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Duplication, waveforms,
-thumbnails, normalization and project loading/saving are outside this prototype. Theme and volume reset on restart. Use the existing launcher;
+Duplication, waveforms, thumbnails and export normalization are outside this
+prototype. Theme and volume reset on restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

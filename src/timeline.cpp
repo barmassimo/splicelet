@@ -62,6 +62,50 @@ Model::Model(const media::Index& source,media::Cancel cancelled):fps_(source.fps
     state_.clips.push_back({0,{}, {0,edges_.size()-1},{},{}});
     state_.selected={0}; state_.anchor=0; state_.extent=edges_.back(); initial_=state_;
 }
+Model::Model(double fps, std::vector<std::vector<Time>> grids, std::vector<size_t> sourceOrder, State state)
+    : grids_(std::move(grids)), sourceOrder_(std::move(sourceOrder)), state_(std::move(state)), fps_(fps) {
+    const auto invalid = [] { throw std::runtime_error("Invalid project timeline."); };
+    const std::set<size_t> visible(sourceOrder_.begin(), sourceOrder_.end());
+    if (visible.size() != sourceOrder_.size()) invalid();
+    for (auto source : visible)
+        if (source >= grids_.size() || grids_[source].size() < 2) invalid();
+    std::set<uint64_t> ids;
+    const auto validateClip = [&](const auto& visit, const Clip& clip) -> void {
+        if (clip.start < Time{} || clip.id >= state_.nextId || !ids.insert(clip.id).second) invalid();
+        if (clip.children.empty()) {
+            if (!visible.contains(clip.source)) invalid();
+            const auto validateRange = [&](Range range) {
+                if (range.first >= range.end || range.end >= edges(clip).size()) invalid();
+            };
+            validateRange(clip.range);
+            for (auto range : clip.leftReserve) validateRange(range);
+            for (auto range : clip.rightReserve) validateRange(range);
+            if ((!clip.leftReserve.empty() && clip.leftReserve.front().first > clip.range.first) ||
+                (!clip.rightReserve.empty() && clip.rightReserve.back().end < clip.range.end)) invalid();
+        } else {
+            if (clip.children.front().start != Time{}) invalid();
+            for (const auto& child : clip.children) visit(visit,child);
+            for (size_t i = 1; i < clip.children.size(); ++i)
+                if (end(clip.children[i-1]) < clip.children[i].start) invalid();
+            if (!valid(clip.children)) invalid();
+        }
+        const auto duration = length(clip);
+        for (auto lane : {Lane::Video, Lane::Audio}) {
+            const auto& fades = clip.fades.forLane(lane);
+            if (fades.in < Time{} || duration < fades.in || fades.out < Time{} || duration < fades.out)
+                invalid();
+        }
+    };
+    for (auto lane : {Lane::Video, Lane::Audio}) {
+        if (lane == Lane::Audio && state_.linked()) break;
+        const auto& clips = state_.forLane(lane);
+        for (const auto& clip : clips) validateClip(validateClip,clip);
+        if (!valid(clips) || state_.extent < laneEnd(state_,lane)) invalid();
+    }
+    if (state_.nextId == 0 || state_.nextId == UINT64_MAX ||
+        (!state_.hasClips() && state_.extent != Time{})) invalid();
+    markSaved();
+}
 Time Model::length(const Clip& clip) const {
     if (!clip.children.empty()) return end(clip.children.back());
     const auto& grid = edges(clip);
@@ -646,7 +690,13 @@ bool Model::redo() { return restoreHistory(redo_,undo_,true); }
 bool Model::dirty() const {
     return state_.clips != initial_.clips || state_.audioClips != initial_.audioClips
         || !(state_.extent == initial_.extent)
-        || sourceOrder_.size() != 1 || sourceOrder_.front() != 0;
+        || sourceOrder_ != savedSourceOrder_;
+}
+void Model::markSaved() {
+    auto order = sourceOrder_;
+    auto state = state_;
+    initial_ = std::move(state);
+    savedSourceOrder_ = std::move(order);
 }
 double Model::snap(double position) const {
     position=std::clamp(position,0.,state_.extent.seconds());

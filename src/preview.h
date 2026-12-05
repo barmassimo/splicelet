@@ -1,6 +1,7 @@
 #pragma once
 #include "media.h"
 #include "exporting.h"
+#include "project.h"
 #include <QVariantList>
 #include <QAudioSink>
 #include <QElapsedTimer>
@@ -46,6 +47,11 @@ class Preview final : public QObject {
     Q_PROPERTY(QVariantList gaps READ gaps NOTIFY editChanged)
     Q_PROPERTY(bool hasClips READ hasClips NOTIFY editChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY editChanged)
+    Q_PROPERTY(bool canSaveProject READ canSaveProject NOTIFY changed)
+    Q_PROPERTY(bool openingProject READ openingProject NOTIFY changed)
+    Q_PROPERTY(QUrl projectUrl READ projectUrl NOTIFY projectChanged)
+    Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
+    Q_PROPERTY(QStringList recentProjects READ recentProjects NOTIFY projectChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY editChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY editChanged)
     Q_PROPERTY(bool canJoin READ canJoin NOTIFY editChanged)
@@ -84,6 +90,11 @@ public:
     int activeLane() const { return timeline_ && timeline_->state().active == edit::Lane::Audio ? 1 : 0; }
     bool hasClips() const { return timeline_ && timeline_->state().hasClips(); }
     bool dirty() const { return timeline_&&timeline_->dirty(); }
+    bool canSaveProject() const { return timeline_ && !importing_ && !exporting_ && !closed_; }
+    bool openingProject() const { return openingProject_; }
+    QUrl projectUrl() const { return projectUrl_; }
+    QString projectName() const;
+    QStringList recentProjects() const { return recentProjects_; }
     bool canUndo() const { return timeline_&&timeline_->canUndo(); }
     bool canRedo() const { return timeline_&&timeline_->canRedo(); }
     int selectionCount() const { return timeline_?int(timeline_->state().selected.size()):0; }
@@ -108,6 +119,9 @@ public:
     Q_INVOKABLE void open(const QUrl& url);
     Q_INVOKABLE void importUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void cancelImport();
+    Q_INVOKABLE void openProject(const QUrl& url);
+    Q_INVOKABLE void openRecentProject(const QString& path);
+    Q_INVOKABLE bool saveProject(const QUrl& url);
     Q_INVOKABLE void insertSource(int source, double position, int lane);
     Q_INVOKABLE void appendSource(int source);
     Q_INVOKABLE void moveSource(int source, int target);
@@ -137,13 +151,13 @@ Q_SIGNALS:
     void editChanged();
     void exportChanged();
     void sourcesChanged();
+    void projectChanged();
+    void projectError(const QString& message);
 private:
-    struct SourceIdentity {
-        uintmax_t size;
-        std::filesystem::file_time_type modified;
-        bool operator==(const SourceIdentity&) const = default;
-    };
-    static std::optional<SourceIdentity> sourceIdentity(const QString& path);
+    struct ImportJob { uint64_t generation; std::string path; bool project = false; };
+    void loadProject(const ImportJob& job, const media::Cancel& stale);
+    void rememberProject(const QUrl& url);
+    void showProjectError(const QString& message);
     bool hasSourcePath(const QString& path) const;
     const std::shared_ptr<const media::Index>& primarySource() const;
     bool startNextImport();
@@ -171,7 +185,10 @@ private:
     QString status_ = "Import a source to begin.", audioStatus_;
     std::shared_ptr<const media::Index> source_;
     montage::Sources sources_;
-    std::vector<SourceIdentity> sourceIdentities_;
+    std::vector<std::optional<project::SourceIdentity>> sourceIdentities_;
+    bool openingProject_ = false;
+    QUrl projectUrl_;
+    QStringList recentProjects_;
     std::deque<QString> importQueue_;
     QString importPath_;
     QStringList importErrors_;
@@ -191,7 +208,7 @@ private:
     std::atomic<double> previewClock_{-1};
     std::mutex mutex_;
     std::condition_variable condition_;
-    std::optional<std::pair<uint64_t, std::string>> importJob_;
+    std::optional<ImportJob> importJob_;
     std::optional<Request> videoJob_, audioJob_;
     std::deque<media::Frame> frames_;
     std::deque<std::vector<float>> audio_;

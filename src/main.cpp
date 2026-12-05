@@ -19,6 +19,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QQuickItem>
+#include <QSettings>
 #include <QKeyEvent>
 #include <QTest>
 #include <iostream>
@@ -50,6 +51,128 @@ void save(const QString& path, const QByteArray& bytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() || !file.flush())
         throw std::runtime_error("Cannot write probe output.");
+}
+void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& files, const QString& folder) {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto ready = [&] {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (preview.busy() && timeout.elapsed() < 15000) QTest::qWait(20);
+        if (preview.busy()) throw std::runtime_error(("Project smoke timed out: " + preview.status()).toStdString());
+    };
+    const auto local = [](const QString& path) { return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()); };
+    const auto read = [](const QUrl& url) {
+        QFile file(url.toLocalFile());
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot read saved project.");
+        return file.readAll();
+    };
+    require(files.size() == 3,"Project smoke needs three media files.");
+    const auto second = folder + "/second." + QFileInfo(files[1]).suffix();
+    require(QFile::copy(files[1],second),"Cannot copy smoke media.");
+    preview.importUrls({local(files[0]),local(second),local(files[2])});
+    ready();
+    require(preview.importedSources().size() == 3,"Source import failed.");
+    preview.deleteSelected();
+    ready();
+    preview.removeSource(0);
+    preview.appendSource(1);
+    ready();
+    require(preview.hasAudio() && preview.duration() >= 3,"Project smoke needs a second source with audio and at least three seconds.");
+    const auto length = preview.duration();
+    const auto aspect = preview.displayAspect();
+    preview.seek(length/2);
+    ready();
+    preview.cut();
+    ready();
+    preview.selectClip(0);
+    preview.selectClip(1,true);
+    preview.joinSelected();
+    ready();
+    const auto compound = preview.selectedFades().value("id").toString();
+    require(preview.clips().size() == 1 && !compound.isEmpty(),"Cannot join the project smoke clips.");
+    preview.setSelectedFade(compound,true,true,length*.75);
+    ready();
+    preview.setSelectedFade(compound,false,false,length*.75);
+    ready();
+    preview.appendSource(1);
+    ready();
+    preview.selectClip(1);
+    preview.moveClip(1,length+.5);
+    ready();
+    preview.unlinkAudio();
+    ready();
+    preview.selectClip(1,false,false,1);
+    preview.deleteSelected();
+    ready();
+    preview.moveSource(2,1);
+    const auto first = local(folder+"/first.splicelet");
+    const auto copy = local(folder+"/copy.splicelet");
+    const auto legacy = local(folder+"/python.splicelet");
+    require(preview.dirty() && preview.saveProject(first) && !preview.dirty(),"Initial project save failed.");
+    const auto expected = read(first);
+    const auto saved = project::read(first.toLocalFile());
+    require(saved.sourceOrder == std::vector<size_t>{2,1} && !saved.sources[0].identity &&
+        saved.timeline.audioClips && saved.timeline.audioClips->size() == 1 && saved.timeline.clips.size() == 2 &&
+        saved.timeline.clips[0].children.size() == 2 && edit::Time{} < saved.timeline.clips[0].fades.video.in &&
+        edit::Time{} < saved.timeline.clips[0].fades.audio.out && !saved.timeline.clips[0].children[1].leftReserve.empty() &&
+        length < saved.timeline.clips[1].start.seconds(),"Smoke project did not exercise the intended timeline and effects.");
+    preview.undo();
+    ready();
+    require(preview.dirty(),"Undo should differ from the saved project.");
+    preview.redo();
+    ready();
+    require(!preview.dirty(),"Redo should return to the saved project.");
+    preview.openProject(first);
+    preview.cancelImport();
+    preview.openRecentProject(first.toLocalFile());
+    ready();
+    if (preview.dirty() || preview.canUndo() || preview.lanesLinked() || preview.clips().size() != 2 ||
+        preview.displayAspect() != aspect)
+        throw std::runtime_error(("Reopening the saved montage failed: " + preview.status()).toStdString());
+    require(preview.saveProject(copy) && read(copy) == expected &&
+        preview.recentProjects().size() == 2 && preview.recentProjects().front() == copy.toLocalFile(),
+        "Save As did not round-trip the project or update recents.");
+    preview.selectClip(1);
+    preview.deleteSelected();
+    ready();
+    QTest::keyClick(window,Qt::Key_O,Qt::ControlModifier);
+    auto* confirmation = window->findChild<QObject*>("discardChangesDialog");
+    require(confirmation && confirmation->property("visible").toBool(),"Ctrl+O did not prompt about unsaved changes.");
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTest::qWait(150);
+    require(!confirmation->property("visible").toBool() && preview.dirty(),"Cancelling the prompt changed the project.");
+    QTest::keyClick(window,Qt::Key_S,Qt::ControlModifier);
+    require(!preview.dirty() && read(copy) != expected,"Ctrl+S did not save to the current file.");
+    preview.selectClip(0);
+    preview.deleteSelected();
+    ready();
+    const auto verifyRejected = [&](const QUrl& url, const QString& message) {
+        preview.openProject(url);
+        ready();
+        auto* dialog = window->findChild<QObject*>("projectErrorDialog");
+        require(dialog && dialog->property("visible").toBool() && dialog->property("message").toString().contains(message),
+            "The failed open did not show the expected project error.");
+        require(preview.projectUrl() == copy && preview.dirty() && preview.clips().empty(),
+            "Failed open replaced the current project.");
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(150);
+    };
+    save(legacy.toLocalFile(),R"({"format":"splicelet","version":4})");
+    verifyRejected(legacy,"Splicelet Python");
+    const auto corrupt = local(folder+"/corrupt.splicelet");
+    auto invalid = saved;
+    invalid.timeline.clips[0].children[0].range.end = SIZE_MAX;
+    project::write(corrupt.toLocalFile(),invalid);
+    verifyRejected(corrupt,"Invalid project timeline");
+    require(QFile::rename(second,second+".moved"),"Cannot move smoke media.");
+    verifyRejected(first,"Source is missing or has changed");
+    require(QFile::rename(second+".moved",second),"Cannot restore smoke media.");
+    window->close();
+    require(confirmation->property("visible").toBool(),"Closing did not prompt about unsaved changes.");
+    require(QMetaObject::invokeMethod(confirmation,"accept") && !preview.dirty() && !window->isVisible(),
+        "Saving from the close prompt did not complete the pending close.");
 }
 int probe(const QCommandLineParser& parser) {
     const auto output = parser.value("output");
@@ -125,7 +248,7 @@ int main(int argc, char** argv) {
         QCommandLineParser parser;
         parser.setApplicationDescription("Splicelet native preview feasibility prototype");
         parser.addHelpOption(); parser.addVersionOption();
-        parser.addPositionalArgument("source","Optional local media file.");
+        parser.addPositionalArgument("source","Optional local media or .splicelet project file.");
         parser.addOption({"muted","Disable device output and use the wall clock."});
         parser.addOption({"self-test","Check sample rounding and PTS navigation."});
         parser.addOption({"probe","Write native decoder comparison data.","source"});
@@ -141,11 +264,20 @@ int main(int argc, char** argv) {
         parser.addOption({"join-smoke","Also join the overlapping clips and apply a fade in the real QML window."});
         parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
         parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
+        parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
         if (parser.isSet("probe")) return probe(parser);
         if (parser.isSet("edit-probe"))return editingProbe(parser.value("edit-probe"),parser.value("script"),parser.value("output"));
+        const auto files = parser.positionalArguments();
+        const auto projectOutput = QFileInfo(parser.value("output")).absoluteFilePath();
+        if (parser.isSet("project-smoke")) {
+            if (parser.value("output").isEmpty() || QFileInfo::exists(projectOutput) || !QDir().mkpath(projectOutput))
+                throw std::runtime_error("Project smoke requires a new --output directory.");
+            QSettings::setDefaultFormat(QSettings::IniFormat);
+            QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,projectOutput);
+        }
         auto* provider = new FrameProvider;
         Preview preview(provider,parser.isSet("muted"));
         QQmlApplicationEngine engine;
@@ -156,8 +288,18 @@ int main(int argc, char** argv) {
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
         FrameKeys frameKeys(window,&preview);app.installEventFilter(&frameKeys);
         QObject::connect(&app,&QCoreApplication::aboutToQuit,&preview,&Preview::close);
-        const auto files = parser.positionalArguments();
-        if (!files.isEmpty()) QTimer::singleShot(0,&preview,[&preview,files] { preview.open(QUrl::fromLocalFile(QFileInfo(files.front()).absoluteFilePath())); });
+        if (parser.isSet("project-smoke")) {
+            QTest::qWait(150);
+            projectSmoke(preview,window,files,projectOutput);
+            std::cout << "Project smoke passed.\n";
+            return 0;
+        }
+        if (!files.isEmpty()) QTimer::singleShot(0,&preview,[&preview,files] {
+            const QFileInfo file(files.front());
+            const auto url = QUrl::fromLocalFile(file.absoluteFilePath());
+            if (file.suffix().compare("splicelet",Qt::CaseInsensitive) == 0) preview.openProject(url);
+            else preview.open(url);
+        });
         QTimer smokeTimer;
         int phase = 0, oldRevision = 0;
         QElapsedTimer total, phaseTime;

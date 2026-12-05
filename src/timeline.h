@@ -78,6 +78,7 @@ struct State {
 class Model {
 public:
     explicit Model(const media::Index&,media::Cancel cancelled={});
+    Model(double fps, std::vector<std::vector<Time>> grids, std::vector<size_t> sourceOrder, State state);
     const State& state() const { return state_; }
     const std::vector<Time>& edges(const Clip& c) const { return grids_.at(c.source); }
     std::vector<Time> takeGrid() { return std::move(grids_.front()); }
@@ -109,6 +110,7 @@ public:
     bool canUndo() const { return !undo_.empty(); }
     bool canRedo() const { return !redo_.empty(); }
     bool dirty() const;
+    void markSaved();
     double snap(double position) const;
     double step(double position, int direction) const;
     std::optional<std::pair<double,double>> selectionWindow() const;
@@ -127,6 +129,7 @@ private:
     bool restoreHistory(std::vector<HistoryEntry>& from, std::vector<HistoryEntry>& to, bool redo);
     std::vector<std::vector<Time>> grids_;
     std::vector<size_t> sourceOrder_{0};
+    std::vector<size_t> savedSourceOrder_{0};
     State state_, initial_;
     std::vector<HistoryEntry> undo_, redo_;
     double fps_=30;
