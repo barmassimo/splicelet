@@ -39,6 +39,4 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
 The C++ port uses a light theme. Python project file compatibility is outside
 the scope of the port.
 
-One editing difference needs agreement before changing accepted behavior.
-In Python, the Properties controls edit the outer component fades of a joined
-clip. In C++, they span the entire joined clip.
+The Properties fade controls apply to the entire joined clip by design.
