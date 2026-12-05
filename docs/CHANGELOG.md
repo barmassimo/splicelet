@@ -24,6 +24,8 @@
 - Differential montage, PCM and decoded-export checks against Python.
 - Sources library with ordered batch import, repeatable placement via drag or
   append, independent row ordering, and undoable removal of unused sources.
+- Background source waveforms and keyframe thumbnails with a persistent preview
+  cache and per-project waveform zoom.
 
 ### Fixed
 

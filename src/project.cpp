@@ -170,6 +170,10 @@ Document read(const QString& path) {
     if (root["format"] != "splicelet-cpp" || root["version"] != 1)
         throw std::runtime_error("This file is not a supported Splicelet C++ project.");
     Document document;
+    if (root.contains("waveformGain")) {
+        document.waveformGain = root["waveformGain"].toDouble();
+        if (!(document.waveformGain >= 1. && document.waveformGain <= 256.)) invalid();
+    }
     document.sources = decodeList(root["sources"],decodeSource);
     document.sourceOrder = decodeList(root["sourceOrder"],[](const QJsonValue& item) {
         return size_t(unsignedInteger(item));
@@ -193,6 +197,7 @@ void write(const QString& path, const Document& document) {
         {"activeLane",state.active == edit::Lane::Video ? "video" : "audio"}, {"video",encodeList(state.clips,encodeClip)}};
     if (state.audioClips) timeline["audio"] = encodeList(*state.audioClips,encodeClip);
     const QJsonObject root{{"format","splicelet-cpp"}, {"version",1}, {"timeline",timeline},
+        {"waveformGain",document.waveformGain},
         {"sources",encodeList(document.sources,encodeSource)},
         {"sourceOrder",encodeList(document.sourceOrder,[](size_t id) { return QString::number(qulonglong(id)); })}};
     const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);

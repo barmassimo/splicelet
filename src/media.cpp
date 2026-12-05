@@ -91,7 +91,7 @@ struct Input {
 struct Reader {
     AVCodecContext* ctx = nullptr;
     int stream = -1;
-    Reader(AVFormatContext* input, AVMediaType type) {
+    Reader(AVFormatContext* input, AVMediaType type, bool keyframesOnly = false) {
         for (unsigned i = 0; i < input->nb_streams; ++i)
             if (input->streams[i]->codecpar->codec_type == type) { stream = static_cast<int>(i); break; }
         if (stream < 0) return;
@@ -101,7 +101,8 @@ struct Reader {
         if (!ctx) throw std::bad_alloc();
         try {
             check(avcodec_parameters_to_context(ctx, input->streams[stream]->codecpar), "Decoder parameters");
-            ctx->thread_count = 4;
+            ctx->thread_count = keyframesOnly ? 1 : 4;
+            if (keyframesOnly) ctx->skip_frame = AVDISCARD_NONKEY;
             ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
             ctx->pkt_timebase = input->streams[stream]->time_base;
             check(avcodec_open2(ctx, codec, nullptr), "Open decoder");
@@ -308,6 +309,49 @@ void video(const Index& source, double position, bool playing, Cancel cancelled,
                                 result.rgb.data()+size_t(row)*packedStride);
             }
             if (!publish(std::move(result)) || !playing) throw Stop{};
+        });
+    } catch (const Stop&) {}
+}
+
+void thumbnails(const Index& source, const Cancel& cancelled,
+                const std::function<void(Frame&&)>& publish) {
+    if (!source.video) return;
+    Input input(source.path, cancelled);
+    Reader reader(input.ctx, AVMEDIA_TYPE_VIDEO, true);
+    const auto timeBase = rational(source.videoTimeBase);
+    const auto interval = std::max(2., source.duration / 599.);
+    struct Scale { SwsContext* p = nullptr; ~Scale() { sws_freeContext(p); } } scale;
+    double previous = -std::numeric_limits<double>::infinity();
+    int count = 0;
+    try {
+        decode(input, reader, [&](AVFrame* frame) {
+            if (cancelled()) throw Stop{};
+            if (frame->pts == AV_NOPTS_VALUE || frame->width <= 0 || frame->height <= 0) return;
+            const auto time = seconds(frame->pts, timeBase) - source.origin;
+            if (time < previous + interval) return;
+            const double factor = std::min(160. / frame->width, 90. / frame->height);
+            Frame result;
+            result.position = time;
+            result.width = std::max(1, int(std::lround(frame->width * factor)));
+            result.height = std::max(1, int(std::lround(frame->height * factor)));
+            const int packedStride = result.width * 3;
+            const int stride = (packedStride + 63) & ~63;
+            std::vector<uint8_t> pixels(size_t(stride) * result.height + 64);
+            uint8_t* dest[] = {pixels.data(), nullptr, nullptr, nullptr};
+            const int strides[] = {stride, 0, 0, 0};
+            scale.p = sws_getCachedContext(scale.p, frame->width, frame->height,
+                static_cast<AVPixelFormat>(frame->format), result.width, result.height,
+                AV_PIX_FMT_RGB24, SWS_BICUBIC, nullptr, nullptr, nullptr);
+            if (!scale.p) throw std::runtime_error("Cannot create thumbnail converter.");
+            check(sws_scale(scale.p, frame->data, frame->linesize, 0, frame->height, dest, strides),
+                "Convert thumbnail");
+            result.rgb.resize(size_t(packedStride) * result.height);
+            for (int row = 0; row < result.height; ++row)
+                std::copy_n(pixels.data() + size_t(row) * stride, packedStride,
+                            result.rgb.data() + size_t(row) * packedStride);
+            publish(std::move(result));
+            previous = time;
+            if (++count == 600) throw Stop{};
         });
     } catch (const Stop&) {}
 }

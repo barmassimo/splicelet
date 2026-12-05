@@ -91,8 +91,9 @@ avoiding an accidental advance to the following AAC packet at block boundaries.
 
 ## Controller and workers
 
-The Qt controller owns three persistent workers: import/index, video and audio,
-plus one worker while an export is active. Exact source-edge preparation also
+The Qt controller owns persistent workers for import/index, playback video,
+playback audio and timeline visuals, plus one worker while an export is active.
+Exact source-edge preparation also
 runs on the import worker and is cancellable.
 Generation counters invalidate stale imports and playback requests. Queued Qt
 callbacks validate their generation before adding a source. The controller
@@ -117,6 +118,14 @@ Each entry stores the media metadata, PTS and audio anchors losslessly, with
 a checksum and atomic publication. The worker rebuilds the exact source grid
 from either cached or freshly inspected data. Missing, unreadable, invalid
 or incompatible entries fall back to source inspection.
+
+The visuals worker processes one source at a time. It builds source waveform
+peak bands from stereo PCM sample anchors and decodes sparse keyframes into
+small thumbnails. Removing a source or replacing the project cancels obsolete
+requests. Versioned cache files under `artifacts/visuals` bind the source path,
+size and modification time to the previews and publish atomically. The GUI
+maps visible clip parts to source time using the same exact ranges used by the
+timeline. Visuals are independent of playback and export.
 
 Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
 pending request. Video queues at most six frames; audio
@@ -167,8 +176,7 @@ are QML view state. Boundary jumps use the active lane's model edges, and the
 selected length merges occupied intervals across the selected clips. Model
 notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate
-transport/edit shortcuts. Appearance is session-local and separate from the
-Python editor's settings.
+transport/edit shortcuts. Vertical waveform zoom is stored with the project.
 
 The build reads the application version from the reference checkout. CMake
 captures Git identity only if the C++ project has its own repository metadata;

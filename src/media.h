@@ -33,6 +33,8 @@ Index inspect(const std::string& path, Cancel cancelled, Progress progress = {})
 void video(const Index& source, double position, bool playing, Cancel cancelled,
            const std::function<bool(Frame&&)>& publish,
            const std::function<double()>& clock = {});
+void thumbnails(const Index& source, const Cancel& cancelled,
+                const std::function<void(Frame&&)>& publish);
 void audio(const Index& source, double position, Cancel cancelled,
            const std::function<bool(std::vector<float>&&)>& publish, double end = -1);
 double framePosition(const Index& source, double position);

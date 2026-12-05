@@ -79,6 +79,7 @@ and seek restart decoding; changing the source never writes to the original file
 | Zoom around the viewport center | Ctrl++ / Ctrl+-, Ctrl+=, or the timeline zoom buttons |
 | Fit the selection, or the full project when nothing is selected | Z |
 | Pan | Mouse wheel, two-finger scrolling, or the horizontal scrollbar |
+| Enlarge waveform drawing, 1×–256× | Shift+wheel over the audio lane |
 | Keep the playhead centered while zoomed | F or **View > Follow** |
 
 Drag near a viewport edge to scroll while moving or trimming a clip, scrubbing,
@@ -86,6 +87,11 @@ or drawing a selection rectangle. Follow centers the playhead even near the
 project edges and highlights it in orange. Home and End also center it when
 zoomed. Manual panning and pressing the ruler or a clip turn Follow off.
 Importing media or opening a project resets the timeline view.
+
+The audio lane shows combined stereo source peaks before fades and listening
+volume. Waveform zoom changes only the drawing and is saved with the project.
+Video thumbnails use sparse keyframes and can repeat when zoomed in. Previews
+are generated in the background and cached under `artifacts/visuals`.
 
 ## Selection and editing
 
@@ -180,8 +186,8 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Waveforms, thumbnails and export normalization are outside this
-prototype. Listening volume resets on restart. Use the existing launcher;
+Export normalization is outside this prototype. Listening volume resets on
+restart. Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

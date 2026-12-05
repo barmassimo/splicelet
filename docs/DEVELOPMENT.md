@@ -100,6 +100,17 @@ Follow, Fit, the scrollbar, rectangle selection across independent lanes,
 selected length and edge scrolling in the QML window. The output folder holds
 an isolated cache and the timeline screenshot.
 
+Run the focused timeline visuals smoke with a short local video with audible audio:
+
+```powershell
+. .\scripts\runtime.ps1
+$visualsOutput = Join-Path $SpliceletCppRoot ('artifacts/visuals-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet-cpp.exe --visuals-smoke --muted --output $visualsOutput '<local video>'
+```
+
+It checks waveform peaks, thumbnail rendering, Shift+wheel, project persistence
+and reuse of the preview cache. The output folder includes a timeline screenshot.
+
 `scripts/verify_join.py` adds `artifacts/join-tests-*` evidence. It compares preview
 RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade
 across a seam, an external crossfade through an internal one, partial export,

@@ -26,9 +26,10 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    and scrolling during drags, Follow, active-lane boundary jumps, time entry,
    rectangle selection and selected length. See the [focused timeline
    navigation smoke](DEVELOPMENT.md#checks).
-5. **Waveforms and thumbnails.** Start with source waveforms, then add sparse
-   thumbnails. Generate previews in the background with a cache and render
-   them for the visible timeline range. Preserve vertical waveform zoom.
+5. **Waveforms and thumbnails — implemented.** The timeline draws cached source
+   waveform peaks and sparse keyframe thumbnails for the visible range. Vertical
+   waveform zoom is saved in the project. Covered by the
+   [focused timeline visuals smoke](DEVELOPMENT.md#checks).
 6. **Export audio normalization.** Measure sample peaks after fades and
    overlaps and apply optional gain with a shared or per-channel target.
    This item can move earlier if export audio becomes a priority.

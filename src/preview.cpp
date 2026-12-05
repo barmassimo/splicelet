@@ -69,7 +69,8 @@ QImage FrameProvider::requestImage(const QString&, QSize* size, const QSize&) {
 void FrameProvider::put(QImage image) { QMutexLocker lock(&mutex_); image_ = std::move(image); }
 
 Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirectory, QObject* parent)
-    : QObject(parent), provider_(provider), indexCacheDirectory_(std::move(indexCacheDirectory)), muted_(muted) {
+    : QObject(parent), provider_(provider), indexCacheDirectory_(std::move(indexCacheDirectory)),
+      visuals_(QFileInfo(indexCacheDirectory_).dir().filePath("visuals")), muted_(muted) {
     importThread_ = std::jthread([this](std::stop_token stop) { runImport(stop); });
     videoThread_ = std::jthread([this](std::stop_token stop) { runDecoder(false,stop); });
     audioThread_ = std::jthread([this](std::stop_token stop) { runDecoder(true,stop); });
@@ -78,11 +79,20 @@ Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirector
     audioStatus_ = muted_ ? "Muted (wall clock)" : "No source";
     recentProjects_ = QSettings().value("recentProjects").toStringList().mid(0,10);
     connect(this,&Preview::exportChanged,this,&Preview::changed);
+    connect(this,&Preview::editChanged,this,&Preview::dirtyChanged);
+    connect(this,&Preview::sourcesChanged,this,[this] {
+        if (timeline_ && !closed_) visuals_.sync(sources_,sourceIdentities_,timeline_->sourceOrder());
+    });
+    connect(&visuals_,&TimelineVisuals::changed,this,[this] {
+        ++visualsRevision_;
+        Q_EMIT visualsChanged();
+    });
 }
 Preview::~Preview() { close(); }
 void Preview::close() {
     if (closed_) return;
     closed_ = true;
+    visuals_.close();
     timer_.stop(); stopSink();
     cancelExport();
     if(exportThread_.joinable())exportThread_.join();
@@ -212,6 +222,7 @@ bool Preview::saveProject(const QUrl& url) {
     try {
         project::Document document;
         document.timeline = timeline_->state();
+        document.waveformGain = waveformGain_;
         document.sourceOrder = timeline_->sourceOrder();
         const std::set<size_t> visible(document.sourceOrder.begin(),document.sourceOrder.end());
         const std::filesystem::path destination(file.absoluteFilePath().toStdWString());
@@ -241,6 +252,7 @@ bool Preview::saveProject(const QUrl& url) {
         }
         project::write(file.absoluteFilePath(),document);
         timeline_->markSaved();
+        savedWaveformGain_ = waveformGain_;
         rememberProject(QUrl::fromLocalFile(QFileInfo(file.absoluteFilePath()).canonicalFilePath()));
         status_ = "Saved project: " + file.fileName();
         Q_EMIT editChanged();
@@ -308,13 +320,14 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             std::move(document.sourceOrder),std::move(document.timeline));
         if (stale()) return;
         const auto ms = elapsed.elapsed();
-        QMetaObject::invokeMethod(this, [this,id=job.generation,path,ms,timeline=std::move(timeline),
+        QMetaObject::invokeMethod(this, [this,id=job.generation,path,ms,timeline=std::move(timeline),gain=document.waveformGain,
             indexes=std::move(indexes),identities=std::move(identities)]() mutable {
             if (id != importGeneration_ || closed_) return;
             timeline_ = std::move(timeline);
             sources_ = std::move(indexes);
             sourceIdentities_ = std::move(identities);
             source_ = sources_.front();
+            waveformGain_ = savedWaveformGain_ = gain;
             importing_ = false;
             openingProject_ = false;
             progress_ = 1;
@@ -325,6 +338,7 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             status_ = "Opened project: " + QFileInfo(path).fileName();
             Q_EMIT timelineViewReset();
             Q_EMIT sourcesChanged();
+            Q_EMIT waveformGainChanged();
             Q_EMIT editChanged();
             Q_EMIT changed();
         }, Qt::QueuedConnection);
@@ -543,6 +557,26 @@ QVariantList Preview::clipItems(edit::Lane lane) const {
         {"start",c.start.seconds()},{"end",timeline_->end(c).seconds()},{"selected",timeline_->state().selected.contains(c.id)},
         {"name",clipName(c)}});
     return result;
+}
+void Preview::setWaveformGain(double gain) {
+    if (!timeline_ || importing_ || !std::isfinite(gain)) return;
+    gain = std::clamp(gain, 1., 256.);
+    if (waveformGain_ == gain) return;
+    waveformGain_ = gain;
+    Q_EMIT waveformGainChanged();
+    Q_EMIT dirtyChanged();
+}
+QVariantList Preview::waveformColumns(int index, double start, double end, int columns) const {
+    if (!timeline_) return {};
+    const auto& clips = timeline_->state().forLane(edit::Lane::Audio);
+    if (index < 0 || size_t(index) >= clips.size()) return {};
+    return visuals_.waveform(timeline_->parts(clips[index]), start, end, columns);
+}
+QVariantList Preview::thumbnailColumns(int index, double start, double end, int columns) const {
+    if (!timeline_) return {};
+    const auto& clips = timeline_->state().forLane(edit::Lane::Video);
+    if (index < 0 || size_t(index) >= clips.size()) return {};
+    return visuals_.thumbnails(timeline_->parts(clips[index]), start, end, columns);
 }
 QString Preview::clipName(const edit::Clip& clip) const {
     if (!clip.name.empty()) return QString::fromStdString(clip.name);

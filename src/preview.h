@@ -2,6 +2,7 @@
 #include "media.h"
 #include "exporting.h"
 #include "project.h"
+#include "timeline_visuals.h"
 #include <QVariantList>
 #include <QAudioSink>
 #include <QElapsedTimer>
@@ -46,7 +47,7 @@ class Preview final : public QObject {
     Q_PROPERTY(int activeLane READ activeLane NOTIFY editChanged)
     Q_PROPERTY(QVariantList gaps READ gaps NOTIFY editChanged)
     Q_PROPERTY(bool hasClips READ hasClips NOTIFY editChanged)
-    Q_PROPERTY(bool dirty READ dirty NOTIFY editChanged)
+    Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(bool canSaveProject READ canSaveProject NOTIFY changed)
     Q_PROPERTY(bool openingProject READ openingProject NOTIFY changed)
     Q_PROPERTY(QUrl projectUrl READ projectUrl NOTIFY projectChanged)
@@ -74,6 +75,8 @@ class Preview final : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed)
+    Q_PROPERTY(double waveformGain READ waveformGain WRITE setWaveformGain NOTIFY waveformGainChanged)
+    Q_PROPERTY(int visualsRevision READ visualsRevision NOTIFY visualsChanged)
 public:
     explicit Preview(FrameProvider* provider, bool muted, QString indexCacheDirectory, QObject* parent = nullptr);
     ~Preview() override;
@@ -91,7 +94,12 @@ public:
     bool lanesLinked() const { return !timeline_ || timeline_->state().linked(); }
     int activeLane() const { return timeline_ && timeline_->state().active == edit::Lane::Audio ? 1 : 0; }
     bool hasClips() const { return timeline_ && timeline_->state().hasClips(); }
-    bool dirty() const { return timeline_&&timeline_->dirty(); }
+    bool dirty() const { return timeline_ && (timeline_->dirty() || waveformGain_ != savedWaveformGain_); }
+    double waveformGain() const { return waveformGain_; }
+    void setWaveformGain(double gain);
+    int visualsRevision() const { return visualsRevision_; }
+    Q_INVOKABLE QVariantList waveformColumns(int clip, double start, double end, int columns) const;
+    Q_INVOKABLE QVariantList thumbnailColumns(int clip, double start, double end, int columns) const;
     bool canSaveProject() const { return timeline_ && !importing_ && !exporting_ && !closed_; }
     bool openingProject() const { return openingProject_; }
     QUrl projectUrl() const { return projectUrl_; }
@@ -160,8 +168,11 @@ Q_SIGNALS:
     void changed();
     void frameChanged();
     void editChanged();
+    void dirtyChanged();
     void exportChanged();
     void sourcesChanged();
+    void waveformGainChanged();
+    void visualsChanged();
     void timelineViewReset();
     void projectChanged();
     void projectError(const QString& message);
@@ -192,6 +203,9 @@ private:
     void setupSink();
     FrameProvider* provider_;
     const QString indexCacheDirectory_;
+    TimelineVisuals visuals_;
+    double waveformGain_ = 1., savedWaveformGain_ = 1.;
+    int visualsRevision_ = 0;
     bool muted_, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
     bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;

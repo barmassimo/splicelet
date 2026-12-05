@@ -26,6 +26,7 @@
 #include <QTest>
 #include <QTimeZone>
 #include <QWheelEvent>
+#include <algorithm>
 #include <iostream>
 #include <cmath>
 #include "build_info.h"
@@ -58,6 +59,82 @@ void save(const QString& path, const QByteArray& bytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() || !file.flush())
         throw std::runtime_error("Cannot write probe output.");
+}
+void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto waitFor = [&](auto ready, const char* message) {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (!ready() && timeout.elapsed() < 15000) QTest::qWait(20);
+        require(ready(), message);
+    };
+    const auto source = QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath());
+    preview.open(source);
+    const auto range = [&] { return preview.waveformColumns(0, 0, preview.duration(), 40); };
+    waitFor([&] { return preview.loaded() && !preview.busy() && !range().isEmpty(); },
+            "Timeline waveform did not arrive.");
+    const auto peaks = range();
+    require(peaks.size() == 80 && std::ranges::any_of(peaks, [](const QVariant& peak) {
+        return std::abs(peak.toDouble()) > .01;
+    }), "Expected non-silent source peaks.");
+    const auto thumb = [&] { return findVisual(window->contentItem(), "thumbnail_0_0"); };
+    waitFor([&] { return thumb() && thumb()->property("status").toInt() == 1; },
+            "Timeline thumbnail was not rendered.");
+    auto* waveform = findVisual(window->contentItem(), "waveform_0");
+    require(waveform && waveform->isVisible(), "Timeline waveform canvas is missing.");
+    const auto pos = waveform->mapToScene({waveform->width()/2, waveform->height()/2}).toPoint();
+    QWheelEvent wheel(pos, window->mapToGlobal(pos), {}, {0, 120}, Qt::NoButton,
+                     Qt::ShiftModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(window, &wheel);
+    require(std::abs(preview.waveformGain() - 1.35) < 1e-8 && preview.dirty() && range() == peaks,
+            "Shift+wheel should change the drawing and mark the project dirty.");
+
+    QDir cache(folder + "/visuals");
+    const auto files = cache.entryInfoList({"*.bin"}, QDir::Files);
+    require(files.size() == 1, "Expected a persistent timeline preview cache.");
+    const auto projectFile = QUrl::fromLocalFile(folder + "/visuals.splicelet");
+    require(preview.saveProject(projectFile) && !preview.dirty(), "Could not save waveform zoom.");
+    preview.setWaveformGain(4.);
+    const auto revision = preview.visualsRevision();
+    preview.openProject(projectFile);
+    waitFor([&] { return !preview.busy() && preview.visualsRevision() > revision && range() == peaks; },
+            "Project did not restore cached waveform peaks.");
+    require(!preview.dirty() && std::abs(preview.waveformGain() - 1.35) < 1e-8 &&
+            QFileInfo(files.front().filePath()).lastModified() == files.front().lastModified(),
+            "Reopen did not restore zoom or rewrote the cached previews.");
+    waitFor([&] { return thumb() && thumb()->property("status").toInt() == 1; },
+            "Cached thumbnail was not rendered.");
+    QImage screenshot;
+    waitFor([&] {
+        const auto* canvas = findVisual(window->contentItem(), "waveform_0");
+        if (!canvas || !canvas->isVisible()) return false;
+        screenshot = window->grabWindow();
+        const auto point = (canvas->mapToScene({canvas->width()/4, canvas->height()/2}) *
+                            screenshot.devicePixelRatio()).toPoint();
+        for (int y = point.y() - 3; y <= point.y() + 3; ++y) {
+            const auto ink = screenshot.pixelColor(point.x(), y);
+            if (ink.red() < 130 && ink.green() < 170 && ink.blue() < 200) return true;
+        }
+        return false;
+    }, "Cached waveform was not drawn to the timeline.");
+    require(screenshot.save(folder + "/timeline-visuals.png"), "Could not save timeline screenshot.");
+
+    preview.seek(preview.duration() / 2);
+    waitFor([&] { return !preview.busy(); }, "Could not seek before splitting.");
+    preview.cut();
+    waitFor([&] { return !preview.busy() && preview.clips().size() == 2; }, "Could not split preview fixture.");
+    const auto middle = preview.clips()[1].toMap().value("start").toDouble();
+    const auto right = preview.waveformColumns(1, middle, preview.duration(), 40);
+    require(preview.waveformColumns(0, middle, preview.duration(), 40).isEmpty() && right.size() == 80,
+            "The waveform sampled outside a split clip.");
+    preview.selectClip(0);
+    preview.selectClip(1, true);
+    preview.joinSelected();
+    waitFor([&] { return !preview.busy() && preview.clips().size() == 1; }, "Could not join preview fixture.");
+    require(preview.waveformColumns(0, middle, preview.duration(), 40) == right,
+            "A joined clip lost its source waveform mapping.");
 }
 void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
     const auto require = [](bool condition, const char* message) {
@@ -493,6 +570,7 @@ int main(int argc, char** argv) {
         parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
         parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
         parser.addOption({"navigation-smoke","Exercise timeline navigation and selection with one local video."});
+        parser.addOption({"visuals-smoke","Check timeline previews, waveform zoom, and cache reuse."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
@@ -500,7 +578,8 @@ int main(int argc, char** argv) {
         if (parser.isSet("edit-probe"))return editingProbe(parser.value("edit-probe"),parser.value("script"),parser.value("output"));
         const auto files = parser.positionalArguments();
         const auto projectOutput = QFileInfo(parser.value("output")).absoluteFilePath();
-        if (parser.isSet("project-smoke") || parser.isSet("navigation-smoke")) {
+        const bool isolated = parser.isSet("project-smoke") || parser.isSet("navigation-smoke") || parser.isSet("visuals-smoke");
+        if (isolated) {
             if (parser.value("output").isEmpty() || QFileInfo::exists(projectOutput) || !QDir().mkpath(projectOutput))
                 throw std::runtime_error("Smoke requires a new --output directory.");
             QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -508,8 +587,7 @@ int main(int argc, char** argv) {
         }
         auto* provider = new FrameProvider;
         Preview preview(provider,parser.isSet("muted"),
-            parser.isSet("project-smoke") || parser.isSet("navigation-smoke")
-                ? projectOutput+"/source-index" : project::indexCacheDirectory());
+            isolated ? projectOutput+"/source-index" : project::indexCacheDirectory());
         QQmlApplicationEngine engine;
         engine.addImageProvider("frames",provider);
         engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)},{"buildLabel",BUILD_LABEL}});
@@ -518,6 +596,13 @@ int main(int argc, char** argv) {
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
         EditorKeys editorKeys(window,&preview);app.installEventFilter(&editorKeys);
         QObject::connect(&app,&QCoreApplication::aboutToQuit,&preview,&Preview::close);
+        if (parser.isSet("visuals-smoke")) {
+            if (files.size() != 1) throw std::runtime_error("Visuals smoke requires one local video with audio.");
+            QTest::qWait(150);
+            visualsSmoke(preview,window,files.front(),projectOutput);
+            std::cout << "Timeline visuals smoke passed.\n";
+            return 0;
+        }
         if (parser.isSet("navigation-smoke")) {
             if (files.size() != 1) throw std::runtime_error("Navigation smoke requires one local video with audio.");
             QTest::qWait(150);

@@ -132,6 +132,12 @@ std::vector<Part> Model::parts(Lane lane) const {
     for (const auto& clip : state_.forLane(lane)) appendParts(clip, {}, parents, result);
     return result;
 }
+std::vector<Part> Model::parts(const Clip& clip) const {
+    std::vector<Part> result;
+    std::vector<Layer> parents;
+    appendParts(clip, {}, parents, result);
+    return result;
+}
 std::vector<std::pair<Time,Time>> Model::gaps(Lane lane) const {
     std::vector<std::pair<Time,Time>> result;
     Time cursor;

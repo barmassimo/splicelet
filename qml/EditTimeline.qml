@@ -14,6 +14,9 @@ Item {
     readonly property real secondsPerPixel: visibleDuration / Math.max(1, width)
     readonly property bool zoomed: visibleDuration < totalDuration - .000001
     readonly property real playheadPosition: preview.position
+    readonly property real videoLaneY: 23
+    readonly property real audioLaneY: videoLaneY + 29
+    readonly property real laneHeight: 24
     readonly property real tickStep: {
         const minimum = secondsPerPixel * 95
         const scale = Math.pow(10, Math.floor(Math.log10(minimum)))
@@ -68,7 +71,7 @@ Item {
         followEnabled = false
         viewStart = clampView(viewStart + seconds)
     }
-    function handleWheel(wheel, x, horizontal) {
+    function handleWheel(wheel, x, y, horizontal) {
         const pixels = wheel.pixelDelta.x || wheel.pixelDelta.y
         const angles = wheel.angleDelta.x || wheel.angleDelta.y
         if (horizontal !== Boolean(wheel.pixelDelta.x || wheel.angleDelta.x) || !preview.hasClips
@@ -76,8 +79,12 @@ Item {
             wheel.accepted = false
             return
         }
+        const factor = Math.pow(1.35, angles / 120 || pixels / 40)
         if (wheel.modifiers & Qt.ControlModifier)
-            zoom(Math.pow(1.35, angles / 120 || pixels / 40), x)
+            zoom(factor, x)
+        else if ((wheel.modifiers & Qt.ShiftModifier) && preview.hasAudio
+                 && y >= audioLaneY && y < audioLaneY + laneHeight)
+            preview.waveformGain *= factor
         else
             pan(-(pixels ? pixels * secondsPerPixel : angles / 120 * visibleDuration * .15))
         wheel.accepted = true
@@ -102,14 +109,14 @@ Item {
         id: verticalWheel
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: wheel => root.handleWheel(wheel, verticalWheel.point.position.x, false)
+        onWheel: wheel => root.handleWheel(wheel, verticalWheel.point.position.x, verticalWheel.point.position.y, false)
     }
     WheelHandler {
         id: horizontalWheel
         target: null
         orientation: Qt.Horizontal
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: wheel => root.handleWheel(wheel, horizontalWheel.point.position.x, true)
+        onWheel: wheel => root.handleWheel(wheel, horizontalWheel.point.position.x, horizontalWheel.point.position.y, true)
     }
     Timer {
         interval: 40
@@ -413,7 +420,7 @@ Item {
     }
     Repeater {
         model: root.preview.lanesLinked ? root.preview.gaps : []
-        GapItem { laneIndex: root.preview.activeLane; y: 23 }
+        GapItem { laneIndex: root.preview.activeLane; y: root.videoLaneY }
     }
     Repeater {
         model:2
@@ -421,9 +428,9 @@ Item {
             id:lane
             required property int index
             readonly property var clips: root.clipsFor(index)
-            y: 23 + index*29
+            y: index === 0 ? root.videoLaneY : root.audioLaneY
             width: root.width
-            height: 24
+            height: root.laneHeight
             visible: index === 0 ? root.preview.hasVideo || !root.preview.lanesLinked : root.preview.hasAudio
             Repeater {
                 model: root.preview.lanesLinked ? [] : lane.index === 0 ? root.preview.gaps : root.preview.audioGaps
@@ -438,10 +445,76 @@ Item {
                     required property int index
                     x: root.xAt(modelData.start)
                     width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
-                    height: 24; radius: 3
+                    height: lane.height; radius: 3
                     z: modelData.selected ? 1 : 0
                     color:modelData.selected?root.theme.selected:root.theme.clip
                     border.color:modelData.selected?root.theme.accent:root.theme.wave
+                    readonly property real visibleStart: Math.max(modelData.start, root.viewStart)
+                    readonly property real visibleEnd: Math.min(modelData.end, root.viewStart + root.visibleDuration)
+                    readonly property real visualWidth: Math.max(0, (visibleEnd - visibleStart) / root.secondsPerPixel)
+                    readonly property real visualX: root.xAt(visibleStart) - x
+                    readonly property var thumbnails: {
+                        const revision = root.preview.visualsRevision
+                        return lane.index === 0 && visualWidth > 0
+                                ? root.preview.thumbnailColumns(index, visibleStart, visibleEnd, Math.ceil(visualWidth / 48))
+                                : []
+                    }
+                    Repeater {
+                        model: timelineClip.thumbnails
+                        Image {
+                            required property int index
+                            required property url modelData
+                            objectName: "thumbnail_" + timelineClip.index + "_" + index
+                            readonly property real tileWidth: timelineClip.visualWidth / timelineClip.thumbnails.length
+                            x: timelineClip.visualX + index * tileWidth + 1
+                            y: 1
+                            width: Math.max(0, tileWidth - 2)
+                            height: parent.height - 2
+                            source: modelData
+                            fillMode: Image.PreserveAspectCrop
+                            clip: true
+                            opacity: .8
+                        }
+                    }
+                    Canvas {
+                        id: waveform
+                        objectName: lane.index === 1 ? "waveform_" + timelineClip.index : ""
+                        visible: lane.index === 1 && width > 0
+                        x: timelineClip.visualX
+                        y: 1
+                        width: timelineClip.visualWidth
+                        height: parent.height - 2
+                        readonly property var peaks: {
+                            const revision = root.preview.visualsRevision
+                            return visible ? root.preview.waveformColumns(timelineClip.index, timelineClip.visibleStart,
+                                                                          timelineClip.visibleEnd, Math.ceil(width)) : []
+                        }
+                        onPeaksChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onAvailableChanged: if (available) requestPaint()
+                        Connections {
+                            target: root.preview
+                            function onWaveformGainChanged() { waveform.requestPaint() }
+                        }
+                        onPaint: {
+                            const context = getContext("2d")
+                            context.clearRect(0, 0, width, height)
+                            const count = peaks.length / 2
+                            const middle = height / 2
+                            const gain = root.preview.waveformGain
+                            context.strokeStyle = root.theme.wave
+                            context.beginPath()
+                            for (let i = 0; i < count; ++i) {
+                                const x = (i + .5) * width / count
+                                const top = middle - Math.min(1, peaks[2 * i + 1] * gain) * (middle - 1)
+                                const bottom = middle - Math.max(-1, peaks[2 * i] * gain) * (middle - 1)
+                                context.moveTo(x, top)
+                                context.lineTo(x, Math.max(top + 1, bottom))
+                            }
+                            context.stroke()
+                        }
+                    }
                     Label {
                         x: Math.max(0, -timelineClip.x) + 4
                         width: Math.max(0, Math.min(timelineClip.width, root.width - timelineClip.x) - x - 4)
@@ -453,6 +526,14 @@ Item {
                         font.pixelSize: 11
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
+                        visible: lane.index === 0 || !root.preview.hasVideo
+                        background: Rectangle {
+                            width: Math.min(parent.width, parent.implicitWidth + 8)
+                            height: parent.implicitHeight
+                            anchors.centerIn: parent
+                            color: root.theme.caption
+                            radius: 2
+                        }
                     }
                     MouseArea {
                         id: clipMouse
@@ -668,6 +749,15 @@ Item {
                 border.width: 2
             }
         }
+    }
+    Label {
+        visible: root.preview.hasAudio
+        x: root.width - width - 8
+        y: root.audioLaneY + 3
+        text: "Waveform ×" + root.preview.waveformGain.toFixed(root.preview.waveformGain < 10 ? 1 : 0)
+        font.pixelSize: 10
+        color: root.theme.muted
+        background: Rectangle { color: root.theme.caption; radius: 2 }
     }
     Rectangle {
         readonly property real playheadX: root.xAt(root.playheadPosition)

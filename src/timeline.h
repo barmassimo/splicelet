@@ -100,6 +100,7 @@ public:
     Time length(const Clip& c) const;
     Time end(const Clip& c) const { return c.start + length(c); }
     std::vector<Part> parts(Lane lane = Lane::Video) const;
+    std::vector<Part> parts(const Clip& clip) const;
     std::vector<std::pair<Time,Time>> gaps(Lane lane = Lane::Video) const;
     void select(size_t index, bool toggle = false, bool extend = false, Lane lane = Lane::Video);
     void selectClips(const std::set<uint64_t>& ids, Lane lane);
