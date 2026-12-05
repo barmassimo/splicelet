@@ -43,8 +43,10 @@ launcher in place of a media path.
 Projects reference local media by absolute path. Keep the sources at those
 locations. If a source is missing or has changed, opening reports the problem
 and keeps the current project available. Reopening restores the source order,
-canvas, gaps, trim reserves, joined clips, fades, and lane modes. Playback
+canvas, gaps, trim reserves, joined clips, names, fades, and lane modes. Playback
 starts paused at the beginning, with a fresh selection and undo history.
+Imports and project opens reuse cached indexes for unchanged sources. The
+application rebuilds an index when its cache entry is unavailable or invalid.
 
 When opening another project or closing with unsaved edits, choose **Save**,
 **Discard**, or **Cancel**. Undo and Redo update the unsaved marker against the
@@ -87,13 +89,22 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
   a neighboring clip or overlap two others at the same instant. A transition
   between joined clips can use up to eight simultaneous source ranges.
   Split is available outside transitions.
+- **D** or **Edit > Duplicate** copies the selected clip, or the clip under the
+  playhead when the selection is empty. It tries the space on the right first,
+  then the left. The first or last clip can extend the corresponding project
+  edge. Keep **Ctrl** held when releasing a clip drag to copy at the drop
+  position. Ctrl+drag copies consecutive selections together with their gaps.
+  The duplicates carry the original names, ranges and fades and become selected.
 - Select exactly two consecutive clips that touch or partially overlap, then
   press **J** or choose **Edit > Join**. The result is one selectable clip on
   the edited lane and its linked partner, when linked. Its internal crossfade stays in the preview and export. You can
   join the result again, move it, trim its outside edges on their source grids,
   or split it outside transitions, including at a touching join. Trimming stops
   before the edge fragment would disappear or change an internal transition.
-- With one clip selected, **Properties** shows separate **Video** and **Audio**
+- With one clip selected, type a name in **Properties** and press Enter or leave
+  the field to commit it. Names can have up to 120 characters. Clear the field
+  to restore the automatic name. Splits and duplicates inherit the name and a
+  join takes the name of its left clip. **Properties** also shows separate **Video** and **Audio**
   fade-in and fade-out controls for its available streams. After unlinking,
   Properties shows controls for the selected lane. The sliders cover
   0–4 seconds in 0.01-second steps. Type another duration up to the full clip
@@ -103,6 +114,9 @@ Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
   Fade-in and fade-out on the same stream multiply where they overlap.
 - **Delete** removes selected clips and leaves their time empty. Other clips
   remain in place. Removing the last clip clears the timeline duration.
+- **Edit > Add space at start…** and **Add space at end…** add black video and
+  silence to both lanes. Enter a positive duration in seconds using a decimal
+  point. Adding space at the start keeps the playhead over the same material.
 - Hover a gap and click **×** to remove it explicitly. Later clips move left
   and the timeline shortens.
 - **Ctrl+Z** undoes an edit; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
@@ -119,7 +133,8 @@ Click a clip to choose the active lane. **C** splits that lane; dragging a trim
 edge or closing a gap changes only its lane. Gap closure cannot shorten material
 on the other lane. Each lane gets its own crossfades. Moves and trims can snap
 to edges on either lane. Ctrl+click can select clips across both lanes. Drag a
-selected clip to move consecutive selections together with one offset, or
+selected clip to move consecutive selections together with one offset, hold
+Ctrl while dragging to duplicate them, or
 press **Delete** to remove them. Join operates on a selection in one lane.
 Source placement adds matching clips to both lanes.
 

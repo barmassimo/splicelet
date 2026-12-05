@@ -43,7 +43,49 @@ int editingSelfTest() {
     if(!(edit::Time(1,3)+edit::Time(1,6)==edit::Time(1,2)))return 10;
     if(!(edit::Time(INT64_MAX,2)<edit::Time(INT64_MAX,1)))return 11;
     bool rejected=false;try{auto impossible=edit::Time(INT64_MAX)*2;(void)impossible;}catch(const std::overflow_error&){rejected=true;}
-    return rejected?0:12;
+    if (!rejected) return 12;
+
+    media::Index source;
+    source.video = true;
+    source.videoTimeBase = {1,1};
+    source.pts = {0,1,2,3,4,5};
+    source.videoEndPts = 6;
+    edit::Model model(source);
+    model.rename(0,"Scene");
+    if (!model.split(2) || model.singleSelection()->name != "Scene") return 13;
+    model.select(0);
+    model.select(0,true);
+    // At the playhead with no selection, the occupied right side forces a left extension.
+    if (!model.duplicate(1)) return 14;
+    const auto& clips = model.state().clips;
+    if (clips.size() != 3 || clips[0].start != edit::Time{} || clips[1].start != edit::Time(2) ||
+        clips[2].start != edit::Time(4) || clips[0].range != clips[1].range ||
+        clips[0].rightReserve != clips[1].rightReserve || clips[0].name != "Scene" ||
+        model.state().extent != edit::Time(8)) return 15;
+    if (!model.undo() || model.state().leadingShift != edit::Time{} || !model.redo() ||
+        model.state().leadingShift != edit::Time(2) || !model.undo()) return 16;
+
+    model.select(0);
+    model.select(1,true);
+    if (!model.join() || !model.setFades(edit::Lane::Video,1.,2.) || !model.duplicate(0)) return 17;
+    const auto& joined = model.state().clips;
+    if (joined[1].name != joined[0].name || joined[1].fades != joined[0].fades ||
+        joined[1].children[0].id == joined[0].children[0].id ||
+        joined[1].children[1].id == joined[0].children[1].id) return 18;
+
+    edit::Model independent(source);
+    if (!independent.unlink() || !independent.move(0,1.,edit::Lane::Audio)) return 19;
+    independent.select(0,false,false,edit::Lane::Video);
+    independent.select(0,true,false,edit::Lane::Audio);
+    if (!independent.move(0,8.,edit::Lane::Video,true)) return 20;
+    const auto& copied = independent.state();
+    if (copied.clips.size() != 2 || copied.audioClips->size() != 2 || copied.selected.size() != 2 ||
+        copied.clips.back().start != edit::Time(8) || copied.audioClips->back().start != edit::Time(9)) return 21;
+    const auto before = copied;
+    if (independent.move(1,0.,edit::Lane::Video,true) || independent.state().clips != before.clips ||
+        independent.state().audioClips != before.audioClips || !independent.undo() ||
+        independent.state().clips.size() != 1 || independent.state().audioClips->size() != 1) return 22;
+    return 0;
 }
 int editingProbe(const QString& path,const QString& scriptPath,const QString& output) {
     if(output.isEmpty()||QFileInfo::exists(output)||!QDir().mkpath(output))throw std::runtime_error("Choose a new probe output directory.");

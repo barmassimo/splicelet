@@ -11,6 +11,8 @@ Item {
     property var moveItems: []
     property real moveAnchor: 0
     property real moveDelta: 0
+    readonly property bool gestureActive: moveIndex >= 0 || trimIndex >= 0
+    signal editingRequested()
 
     function clipsFor(lane) {
         return lane === 0 ? preview.clips : preview.audioClips
@@ -61,11 +63,11 @@ Item {
         return items
     }
 
-    function snappedMovePosition(position, secondsPerPixel) {
+    function snappedMovePosition(position, secondsPerPixel, copying) {
         const anchors = [0, preview.duration, preview.position]
         for (let side = 0; side < (preview.lanesLinked ? 1 : 2); ++side)
             for (const clip of clipsFor(side))
-                if (!moveItems.some(item => item.id === clip.id))
+                if (copying || !moveItems.some(item => item.id === clip.id))
                     anchors.push(clip.start, clip.end)
         let nearest = position
         let distance = 8 * secondsPerPixel
@@ -134,7 +136,10 @@ Item {
                 target = root.snappedTrimPosition(target,secondsPerPixel,false)
             root.preview.seek(target)
         }
-        onPressed: mouse => seekAt(mouse)
+        onPressed: function(mouse) {
+            root.editingRequested()
+            seekAt(mouse)
+        }
         onPositionChanged: mouse => { if (pressed) seekAt(mouse) }
     }
     component GapItem: Rectangle {
@@ -151,7 +156,10 @@ Item {
         MouseArea {
             anchors.fill: parent
             onClicked: function(mouse) {
-                root.preview.seek(gap.modelData.start+mouse.x/width*(gap.modelData.end-gap.modelData.start))
+                const controller = root.preview
+                const target = gap.modelData.start+mouse.x/width*(gap.modelData.end-gap.modelData.start)
+                root.editingRequested()
+                controller.seek(target)
             }
         }
         HoverHandler { id: gapHover }
@@ -161,7 +169,13 @@ Item {
             width: 24; height: 24; text: "×"
             visible: gapHover.hovered || hovered
             enabled: !root.preview.importing
-            onClicked: root.preview.removeGap(gap.index,gap.laneIndex)
+            onClicked: {
+                const controller = root.preview
+                const index = gap.index
+                const side = gap.laneIndex
+                root.editingRequested()
+                controller.removeGap(index,side)
+            }
             Accessible.name: "Remove gap"
             ToolTip.text: "Remove gap"
             ToolTip.visible: hovered
@@ -197,28 +211,30 @@ Item {
                     z: modelData.selected ? 1 : 0
                     color:modelData.selected?root.theme.selected:root.theme.clip
                     border.color:modelData.selected?root.theme.accent:root.theme.wave
-                    Label {anchors.fill:parent;anchors.margins:4;text:timelineClip.modelData.name;color:root.theme.text;elide:Text.ElideRight;font.pixelSize:11;horizontalAlignment:Text.AlignHCenter}
+                    Label {anchors.fill:parent;anchors.margins:4;text:timelineClip.modelData.name;textFormat:Text.PlainText;color:root.theme.text;elide:Text.ElideRight;font.pixelSize:11;horizontalAlignment:Text.AlignHCenter}
                     MouseArea {
                         anchors.fill: parent
                         enabled: !root.preview.importing
                         preventStealing: true
-                        cursorShape: pressed && moved ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        cursorShape: pressed && moved ? (copying ? Qt.DragCopyCursor : Qt.ClosedHandCursor) : Qt.OpenHandCursor
                         property real pressX
                         property real secondsPerPixel
                         property real originalStart
                         property bool moved: false
                         property bool canMove: false
+                        property bool copying: false
 
                         function updateMove(mouse) {
                             const delta = mapToItem(root, mouse.x, mouse.y).x - pressX
                             if (!canMove || (!moved && Math.abs(delta) < 4))
                                 return
                             moved = true
+                            copying = !!(mouse.modifiers & Qt.ControlModifier)
                             if (root.moveIndex !== timelineClip.index)
                                 return
                             let target = originalStart + delta * secondsPerPixel
                             if (!(mouse.modifiers & Qt.AltModifier))
-                                target = root.snappedMovePosition(target, secondsPerPixel)
+                                target = root.snappedMovePosition(target, secondsPerPixel, copying)
                             const earliest = Math.min(...root.moveItems.map(item => item.start))
                             root.moveDelta = Math.max(-earliest, target - originalStart)
                         }
@@ -232,7 +248,8 @@ Item {
                             root.moveDelta = 0
                             root.gestureLane = lane.index
                             moved = false
-                            canMove = !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                            copying = !!(mouse.modifiers & Qt.ControlModifier)
+                            canMove = copying || !(mouse.modifiers & Qt.ShiftModifier)
                             root.moveIndex = timelineClip.index
                         }
                         onPositionChanged: function(mouse) {
@@ -243,12 +260,23 @@ Item {
                             updateMove(mouse)
                             if (root.moveIndex !== timelineClip.index)
                                 return
+                            const index = timelineClip.index
+                            const side = lane.index
+                            const target = originalStart + root.moveDelta
+                            const dragged = moved
+                            const copy = copying
+                            const controller = root.preview
+                            const toggle = !!(mouse.modifiers & Qt.ControlModifier)
+                            const extend = !!(mouse.modifiers & Qt.ShiftModifier)
                             root.moveIndex = -1
-                            if (moved) {
-                                root.preview.moveClip(timelineClip.index, originalStart + root.moveDelta, lane.index)
+                            root.editingRequested()
+                            if (dragged) {
+                                if (copy)
+                                    controller.duplicateClipAt(index, target, side)
+                                else
+                                    controller.moveClip(index, target, side)
                             } else {
-                                root.preview.selectClip(timelineClip.index, !!(mouse.modifiers & Qt.ControlModifier),
-                                                        !!(mouse.modifiers & Qt.ShiftModifier), lane.index)
+                                controller.selectClip(index, toggle, extend, side)
                             }
                         }
                         onCanceled: { root.moveIndex = -1; root.clearTrim() }
@@ -315,13 +343,20 @@ Item {
                                     updateTrim(mouse)
                                     if (root.trimIndex !== timelineClip.index)
                                         return
-                                    const target = handle.leftEdge ? root.trimStart : root.trimEnd
+                                    const index = timelineClip.index
+                                    const left = handle.leftEdge
+                                    const side = lane.index
+                                    const target = left ? root.trimStart : root.trimEnd
+                                    const dragged = moved
+                                    const controller = root.preview
+                                    const toggle = !!(mouse.modifiers & Qt.ControlModifier)
+                                    const extend = !!(mouse.modifiers & Qt.ShiftModifier)
                                     root.clearTrim()
-                                    if (moved)
-                                        root.preview.trimClip(timelineClip.index, handle.leftEdge, target, lane.index)
+                                    root.editingRequested()
+                                    if (dragged)
+                                        controller.trimClip(index, left, target, side)
                                     else
-                                        root.preview.selectClip(timelineClip.index, !!(mouse.modifiers & Qt.ControlModifier),
-                                                                !!(mouse.modifiers & Qt.ShiftModifier), lane.index)
+                                        controller.selectClip(index, toggle, extend, side)
                                 }
                                 onCanceled: root.clearTrim()
                             }

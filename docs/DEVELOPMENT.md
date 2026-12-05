@@ -135,10 +135,15 @@ $projectSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/project-smoke-' + 
 ```
 
 The project smoke checks the save/reopen round trip, recent projects, saved-state
-tracking, shortcuts, unsaved prompts, and opening cancellation. It also checks
+tracking, shortcuts, unsaved prompts, and opening cancellation. It compares
+cached and freshly inspected indexes and exact source grids, then checks reuse
+and rebuilding an invalid entry during project open. It also exercises clip
+name focus and persistence, D, Ctrl-drag, and the leading/trailing space dialog.
+The native self-test checks adjacent and mixed-lane duplication, compound IDs
+and Undo. The project smoke also checks
 that a Python project, a malformed timeline and a missing source leave the
 current project intact. The smoke isolates recent-project settings and puts
-the project files in its output folder.
+the project files, cache and timeline screenshot in its output folder.
 
 ## Limits and distribution
 

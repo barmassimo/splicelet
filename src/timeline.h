@@ -39,6 +39,7 @@ struct Clip {
     size_t source = 0;
     std::vector<Clip> children; // Starts relative to this clip.
     ClipFades fades;
+    std::string name;
     bool operator==(const Clip&) const = default;
 };
 struct Layer {
@@ -63,6 +64,7 @@ struct State {
     std::optional<std::vector<Clip>> audioClips;
     Lane active = Lane::Video;
     std::optional<uint64_t> audioAnchor;
+    Time leadingShift; // Accumulated origin changes for playhead restoration in this history.
     bool linked() const { return !audioClips; }
     const std::vector<Clip>& forLane(Lane lane) const {
         return audioClips && lane == Lane::Audio ? *audioClips : clips;
@@ -90,7 +92,10 @@ public:
     std::optional<size_t> historySource(bool redo) const;
     bool place(size_t source, std::optional<double> position, Lane lane);
     bool unlink();
-    bool move(size_t index, double position, Lane lane = Lane::Video);
+    bool move(size_t index, double position, Lane lane = Lane::Video, bool copying = false);
+    bool duplicate(double position);
+    bool addSpace(Edge side, Time amount);
+    bool rename(uint64_t id, std::string name);
     Time length(const Clip& c) const;
     Time end(const Clip& c) const { return c.start + length(c); }
     std::vector<Part> parts(Lane lane = Lane::Video) const;
@@ -115,6 +120,8 @@ public:
     double step(double position, int direction) const;
     std::optional<std::pair<double,double>> selectionWindow() const;
 private:
+    static void assignIds(Clip&, uint64_t& nextId);
+    void extendStart(State&, Time amount) const;
     void appendParts(const Clip&, Time offset, std::vector<Layer>& parents, std::vector<Part>&) const;
     std::optional<std::pair<Clip,Clip>> splitClip(const Clip&, double position, uint64_t& nextId) const;
     struct TrimLimit { Time time; bool exclusive = false; };

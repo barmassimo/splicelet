@@ -68,13 +68,15 @@ auto decodeList(const QJsonValue& value, Decode decode) {
     return result;
 }
 QJsonObject encodeClip(const edit::Clip& clip) {
-    return {{"id", QString::number(qulonglong(clip.id))}, {"start", encodeTime(clip.start)},
+    QJsonObject item{{"id", QString::number(qulonglong(clip.id))}, {"start", encodeTime(clip.start)},
         {"source", QString::number(qulonglong(clip.source))}, {"range", encodeRange(clip.range)},
         {"leftReserve", encodeList(clip.leftReserve,encodeRange)},
         {"rightReserve", encodeList(clip.rightReserve,encodeRange)},
         {"fades", QJsonArray{encodeTime(clip.fades.video.in), encodeTime(clip.fades.video.out),
                             encodeTime(clip.fades.audio.in), encodeTime(clip.fades.audio.out)}},
         {"children", encodeList(clip.children,encodeClip)}};
+    if (!clip.name.empty()) item["name"] = QString::fromStdString(clip.name);
+    return item;
 }
 edit::Clip decodeClip(const QJsonValue& value) {
     const auto item = object(value);
@@ -89,6 +91,11 @@ edit::Clip decodeClip(const QJsonValue& value) {
     clip.rightReserve = decodeList(item["rightReserve"],decodeRange);
     clip.fades = {{decodeTime(fades[0]), decodeTime(fades[1])}, {decodeTime(fades[2]), decodeTime(fades[3])}};
     clip.children = decodeList(item["children"],decodeClip);
+    if (item.contains("name")) {
+        const auto name = item["name"].toString();
+        if (!item["name"].isString() || !validClipName(name)) invalid();
+        clip.name = name.toStdString();
+    }
     return clip;
 }
 QJsonObject encodeSource(const Source& source) {
@@ -127,6 +134,17 @@ Source decodeSource(const QJsonValue& value) {
     }
     return source;
 }
+}
+
+bool validClipName(const QString& name) {
+    if (!name.isValidUtf16() || name.size() > 240) return false;
+    qsizetype characters = 0;
+    for (const auto letter : name) {
+        const auto code = letter.unicode();
+        if (code < 32 || code == 127) return false;
+        if (!letter.isLowSurrogate()) ++characters;
+    }
+    return characters <= 120;
 }
 
 std::optional<SourceIdentity> sourceIdentity(const QString& path) {

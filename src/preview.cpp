@@ -1,9 +1,11 @@
 #include "preview.h"
+#include "index_cache.h"
 #include <QAudioFormat>
 #include <QFileInfo>
 #include <QDir>
 #include <QMediaDevices>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTransform>
 #include <algorithm>
@@ -12,6 +14,50 @@
 
 namespace {
 edit::Lane track(int lane) { return lane == 1 ? edit::Lane::Audio : edit::Lane::Video; }
+
+struct PreparedSource {
+    std::shared_ptr<media::Index> index;
+    std::shared_ptr<edit::Model> timeline;
+};
+PreparedSource prepareSource(const QString& directory, const QString& path,
+    const project::SourceIdentity& identity, const media::Cancel& cancelled, const media::Progress& progress = {}) {
+    if (auto cached = project::readCachedIndex(directory,path,identity,cancelled)) {
+        try {
+            auto timeline = std::make_shared<edit::Model>(*cached,cancelled);
+            return {std::make_shared<media::Index>(std::move(*cached)),std::move(timeline)};
+        } catch (const std::runtime_error&) {
+            // A cache entry can be discarded if it cannot produce an exact source grid.
+        }
+    }
+    if (cancelled()) return {};
+    auto index = std::make_shared<media::Index>(media::inspect(path.toStdString(),cancelled,progress));
+    if (cancelled()) return {};
+    auto timeline = std::make_shared<edit::Model>(*index,cancelled);
+    project::writeCachedIndex(directory,*index,identity,cancelled);
+    return {std::move(index),std::move(timeline)};
+}
+
+edit::Time spaceDuration(const QString& text) {
+    static const QRegularExpression decimal(R"(\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z)");
+    const auto value = text.trimmed();
+    if (!decimal.match(value).hasMatch())
+        throw std::invalid_argument("Enter a positive number of seconds using a decimal point.");
+    const auto point = value.indexOf('.');
+    const auto integer = point < 0 ? value : value.left(point);
+    auto decimals = point < 0 ? QString{} : value.mid(point+1);
+    while (decimals.endsWith('0')) decimals.chop(1);
+    bool ok = true;
+    const auto whole = integer.isEmpty() ? 0 : integer.toLongLong(&ok);
+    if (!ok || decimals.size() > 18)
+        throw std::overflow_error("The duration exceeds the supported exact time range.");
+    int64_t denominator = 1;
+    for (qsizetype digit = 0; digit < decimals.size(); ++digit) denominator *= 10;
+    const auto fraction = decimals.isEmpty() ? edit::Time{} : edit::Time(decimals.toLongLong(),denominator);
+    const auto duration = edit::Time(whole)+fraction;
+    if (duration == edit::Time{})
+        throw std::invalid_argument("Enter a positive number of seconds using a decimal point.");
+    return duration;
+}
 }
 
 FrameProvider::FrameProvider() : QQuickImageProvider(QQuickImageProvider::Image), image_(16,9,QImage::Format_RGB888) { image_.fill(Qt::black); }
@@ -22,7 +68,8 @@ QImage FrameProvider::requestImage(const QString&, QSize* size, const QSize&) {
 }
 void FrameProvider::put(QImage image) { QMutexLocker lock(&mutex_); image_ = std::move(image); }
 
-Preview::Preview(FrameProvider* provider, bool muted, QObject* parent) : QObject(parent), provider_(provider), muted_(muted) {
+Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirectory, QObject* parent)
+    : QObject(parent), provider_(provider), indexCacheDirectory_(std::move(indexCacheDirectory)), muted_(muted) {
     importThread_ = std::jthread([this](std::stop_token stop) { runImport(stop); });
     videoThread_ = std::jthread([this](std::stop_token stop) { runDecoder(false,stop); });
     audioThread_ = std::jthread([this](std::stop_token stop) { runDecoder(true,stop); });
@@ -251,9 +298,9 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
                     throw std::runtime_error(("Source is missing or has changed: " + sourcePath).toStdString());
             };
             inspectIdentity();
-            auto index = std::make_shared<media::Index>(media::inspect(source.index.path,stale));
+            auto [index,timeline] = prepareSource(indexCacheDirectory_,sourcePath,*source.identity,stale);
             if (stale()) return;
-            grids.push_back(edit::Model(*index,stale).takeGrid());
+            grids.push_back(timeline->takeGrid());
             inspectIdentity();
             indexes.push_back(std::move(index));
         }
@@ -308,14 +355,12 @@ void Preview::runImport(std::stop_token stop) {
             const auto path = QString::fromStdString(job.path);
             const auto identity = project::sourceIdentity(path);
             if (!identity) throw std::runtime_error("The source file is unavailable.");
-            auto index = std::make_shared<media::Index>(media::inspect(job.path, stale, [this,id=job.generation](double progress) {
+            auto [index,timeline] = prepareSource(indexCacheDirectory_,path,*identity,stale,[this,id=job.generation](double progress) {
                 QMetaObject::invokeMethod(this, [this,id,progress] {
                     if (id != importGeneration_ || closed_) return;
                     progress_ = progress; Q_EMIT changed();
                 }, Qt::QueuedConnection);
-            }));
-            if (stale()) continue;
-            auto timeline=std::make_shared<edit::Model>(*index,stale);
+            });
             if (stale()) continue;
             if (project::sourceIdentity(path) != identity) throw std::runtime_error("The source file changed during indexing.");
             const auto ms = elapsed.elapsed();
@@ -467,9 +512,13 @@ QVariantList Preview::clipItems(edit::Lane lane) const {
     QVariantList result;if(!timeline_)return result;
     for(const auto& c:timeline_->state().forLane(lane))result.append(QVariantMap{{"id",QVariant::fromValue<qulonglong>(c.id)},
         {"start",c.start.seconds()},{"end",timeline_->end(c).seconds()},{"selected",timeline_->state().selected.contains(c.id)},
-        {"name",c.children.empty() ? QFileInfo(QString::fromStdString(sources_[c.source]->path)).fileName()
-                                    : QStringLiteral("Joined clip")}});
+        {"name",clipName(c)}});
     return result;
+}
+QString Preview::clipName(const edit::Clip& clip) const {
+    if (!clip.name.empty()) return QString::fromStdString(clip.name);
+    return clip.children.empty() ? QFileInfo(QString::fromStdString(sources_.at(clip.source)->path)).fileName()
+                                 : QStringLiteral("Joined clip");
 }
 QVariantList Preview::gapItems(edit::Lane lane) const {
     QVariantList result;if(!timeline_)return result;
@@ -498,11 +547,22 @@ QVariantMap Preview::selectedFades() const {
         video = video && timeline_->state().active == edit::Lane::Video;
         audio = audio && timeline_->state().active == edit::Lane::Audio;
     }
-    return {{"id",QString::number(clip->id)},{"name",clip->children.empty()
-                ? QFileInfo(QString::fromStdString(sources_.at(clip->source)->path)).fileName() : QStringLiteral("Joined clip")},
+    return {{"id",QString::number(clip->id)},{"name",clipName(*clip)},{"customName",QString::fromStdString(clip->name)},
             {"video",video},{"audio",audio},{"videoIn",clip->fades.video.in.seconds()},
             {"videoOut",clip->fades.video.out.seconds()},{"audioIn",clip->fades.audio.in.seconds()},
             {"audioOut",clip->fades.audio.out.seconds()},{"duration",timeline_->length(*clip).seconds()}};
+}
+void Preview::setClipName(const QString& clipId, const QString& text) {
+    bool ok = false;
+    const auto id = clipId.toULongLong(&ok);
+    if (!timeline_ || importing_ || !ok) return;
+    const auto name = text.trimmed();
+    if (!project::validClipName(name)) {
+        status_ = "Clip names must be a single line of at most 120 characters.";
+        Q_EMIT changed();
+        return;
+    }
+    if (timeline_->rename(id,name.toStdString())) Q_EMIT editChanged();
 }
 void Preview::unlinkAudio() {
     if (!hasAudio() || !hasClips() || busy() || !lanesLinked()) return;
@@ -575,6 +635,48 @@ void Preview::moveClip(int index, double position, int lane) {
     } catch (const std::exception& error) {
         status_ = QString::fromUtf8(error.what());
         Q_EMIT changed();
+    }
+}
+void Preview::duplicateClipAt(int index, double position, int lane) {
+    if (!timeline_ || importing_ || index < 0) return;
+    try {
+        if (timeline_->move(size_t(index),position,track(lane),true)) {
+            edited(true);
+            return;
+        }
+        status_ = "Cannot duplicate here. Select consecutive clips in each lane and check the overlaps.";
+    } catch (const std::exception& error) {
+        status_ = QString::fromUtf8(error.what());
+    }
+    Q_EMIT changed();
+}
+void Preview::duplicateSelected() {
+    if (!timeline_ || busy()) return;
+    try {
+        const auto shift = timeline_->state().leadingShift;
+        if (timeline_->duplicate(position_)) {
+            position_ += (timeline_->state().leadingShift-shift).seconds();
+            edited(true);
+            return;
+        }
+        status_ = "Cannot duplicate: choose one clip with enough adjacent space.";
+    } catch (const std::exception& error) {
+        status_ = QString::fromUtf8(error.what());
+    }
+    Q_EMIT changed();
+}
+bool Preview::addSpace(bool atStart, const QString& seconds) {
+    if (!hasClips() || busy()) return false;
+    try {
+        const auto amount = spaceDuration(seconds);
+        if (!timeline_->addSpace(atStart ? edit::Edge::Left : edit::Edge::Right,amount)) return false;
+        if (atStart) position_ += amount.seconds();
+        edited(true);
+        return true;
+    } catch (const std::exception& error) {
+        status_ = QString::fromUtf8(error.what());
+        Q_EMIT changed();
+        return false;
     }
 }
 void Preview::deleteSelected() {if(timeline_&&!importing_)edited(timeline_->erase());}
@@ -651,7 +753,9 @@ void Preview::applyHistory(bool redo) {
         }
     }
     const bool hadAudio = hasAudio();
+    const auto shift = timeline_->state().leadingShift.seconds();
     if (!(redo ? timeline_->redo() : timeline_->undo())) return;
+    position_ += timeline_->state().leadingShift.seconds()-shift;
     if (source && hadAudio != hasAudio()) setupSink();
     edited(true);
     if (source) {

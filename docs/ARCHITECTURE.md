@@ -26,7 +26,7 @@ lifecycle, and flushes when that interval finishes.
 
 Frames convert on the CPU to RGB24. The controller copies them into QImages
 and applies source rotation; QML fits the image using display aspect ratio.
-There is no hardware decode, GPU compositor or persistent index cache.
+There is no hardware decode or GPU compositor.
 
 ## Timeline and source mapping
 
@@ -55,6 +55,13 @@ transitions. Linked trims preview both lanes. Release commits one history entry.
 In independent mode, split uses the active lane and trim uses the dragged lane.
 A move applies one exact offset to all selected clips and validates both lanes
 before committing.
+
+Duplication copies clip trees, including ranges, names, trim reserves and
+effects, and assigns fresh IDs recursively. Ctrl-drag applies a shared exact
+offset to consecutive selections and validates the whole candidate. Adjacent
+duplication can extend either edge of the project. Extending the start shifts
+both lanes and the playhead equally. Adding space at the end raises the shared
+extent. These edits use the same timeline history as the existing commands.
 
 Delete leaves gaps unless both lanes are empty. Explicit gap removal shifts
 clips on the edited lane and can shorten the shared extent, bounded by the
@@ -94,11 +101,20 @@ retains completed imports. Undo of a removal validates the cached file identity
 before making the source visible again.
 
 Project files use versioned JSON with exact rational times and a C++ format
-identifier. Saves publish atomically. The import worker stages an open by
-checking source identities and rebuilding grids before validating the timeline.
+identifier. Saves publish atomically. Clip names are optional in version 1.
+The import worker stages an open by checking source identities and preparing
+grids before validating the timeline.
 Only a current, successful open replaces the live state. Removed source slots
 retain canvas and timing metadata so they need no media file on reopen. Undo
 history starts over when a project is reopened.
+
+Imports and project opens share a persistent source index cache under
+`artifacts/source-index/`. Entries bind a source path, size and modification
+time to a cache schema and the linked FFmpeg format, codec and utility versions.
+Each entry stores the media metadata, PTS and audio anchors losslessly, with
+a checksum and atomic publication. The worker rebuilds the exact source grid
+from either cached or freshly inspected data. Missing, unreadable, invalid
+or incompatible entries fall back to source inspection.
 
 Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
 pending request. Video queues at most six frames; audio

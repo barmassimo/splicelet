@@ -73,7 +73,7 @@ class Preview final : public QObject {
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed)
 public:
-    explicit Preview(FrameProvider* provider, bool muted, QObject* parent = nullptr);
+    explicit Preview(FrameProvider* provider, bool muted, QString indexCacheDirectory, QObject* parent = nullptr);
     ~Preview() override;
     bool loaded() const { return timeline_ && !timeline_->sourceOrder().empty(); }
     bool busy() const { return importing_ || buffering_; }
@@ -137,6 +137,10 @@ public:
     Q_INVOKABLE QVariantMap trimTarget(int index, bool left, double position, int lane=0) const;
     Q_INVOKABLE void trimClip(int index, bool left, double position, int lane=0);
     Q_INVOKABLE void moveClip(int index, double position, int lane=0);
+    Q_INVOKABLE void duplicateClipAt(int index, double position, int lane);
+    Q_INVOKABLE void duplicateSelected();
+    Q_INVOKABLE bool addSpace(bool atStart, const QString& seconds);
+    Q_INVOKABLE void setClipName(const QString& clipId, const QString& name);
     Q_INVOKABLE void deleteSelected();
     Q_INVOKABLE void removeGap(int index, int lane=0);
     Q_INVOKABLE void undo();
@@ -167,6 +171,7 @@ private:
     struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
         std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
     QVariantList clipItems(edit::Lane) const;
+    QString clipName(const edit::Clip& clip) const;
     QVariantList gapItems(edit::Lane) const;
     void edited(bool success);
     void runImport(std::stop_token stop);
@@ -178,6 +183,7 @@ private:
     void pumpAudio();
     void setupSink();
     FrameProvider* provider_;
+    const QString indexCacheDirectory_;
     bool muted_, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
     bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;

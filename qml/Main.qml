@@ -13,9 +13,10 @@ ApplicationWindow {
     property bool pendingClosing: false
     property var pendingAction: null
     property bool exportSelected: false
-    readonly property bool transportKeysEnabled: !preview.openingProject && !picker.visible
+    readonly property bool fileDialogsClosed: !preview.openingProject && !picker.visible
         && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
-        && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !properties.editing
+        && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !spaceDialog.visible
+    readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing
     readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
     Theme { id: theme; dark: root.dark }
     visible: true
@@ -92,6 +93,13 @@ ApplicationWindow {
         else
             clearPending()
     }
+    function openSpaceDialog(atStart) {
+        properties.finishName()
+        spaceDialog.atStart = atStart
+        spaceDialog.error = ""
+        spaceSeconds.text = "10"
+        spaceDialog.open()
+    }
     onClosing: function(close) {
         if (!allowClose && (preview.dirty || preview.exporting)) {
             close.accepted = false
@@ -118,6 +126,26 @@ ApplicationWindow {
     Action { id:splitAction;text:"Split";shortcut:"C";enabled:preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.cut() }
     Action { id:unlinkAudioAction;objectName:"unlinkAudioAction";text:"Unlink audio";enabled:preview.lanesLinked&&preview.hasAudio&&preview.hasClips&&!preview.busy&&root.transportKeysEnabled;onTriggered:preview.unlinkAudio() }
     Action { id:joinAction;text:"Join";shortcut:"J";enabled:preview.canJoin&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.joinSelected() }
+    Action {
+        id: duplicateAction
+        text: "Duplicate"
+        enabled: preview.hasClips && !preview.busy && root.fileDialogsClosed && !editTimeline.gestureActive
+        onTriggered: { properties.finishName(); preview.duplicateSelected() }
+    }
+    Action {
+        id: addStartSpaceAction
+        objectName: "addStartSpaceAction"
+        text: "Add space at start…"
+        enabled: duplicateAction.enabled
+        onTriggered: root.openSpaceDialog(true)
+    }
+    Action {
+        id: addEndSpaceAction
+        objectName: "addEndSpaceAction"
+        text: "Add space at end…"
+        enabled: duplicateAction.enabled
+        onTriggered: root.openSpaceDialog(false)
+    }
     Action { id:deleteAction;text:"Delete";shortcut:"Delete";enabled:preview.selectionCount>0&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.deleteSelected() }
     Action { id:undoAction;text:"Undo";shortcut:"Ctrl+Z";enabled:preview.canUndo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.undo() }
     Action { id:redoAction;text:"Redo";shortcut:"Ctrl+Shift+Z";enabled:preview.canRedo&&!preview.importing&&root.transportKeysEnabled;onTriggered:preview.redo() }
@@ -150,10 +178,32 @@ ApplicationWindow {
             MenuItem { text: "Import sources…"; enabled: !preview.exporting && !preview.openingProject; onTriggered: root.choose() }
             MenuItem { action: exportAction }
         }
-        Menu {title:"Edit";MenuItem{action:undoAction} MenuItem{action:redoAction} MenuSeparator{} MenuItem{action:splitAction} MenuItem{action:joinAction} MenuItem{action:deleteAction} MenuSeparator{} MenuItem{action:unlinkAudioAction}}
+        Menu {
+            title: "Edit"
+            MenuItem { action: undoAction }
+            MenuItem { action: redoAction }
+            MenuSeparator {}
+            MenuItem { action: splitAction }
+            MenuItem {
+                action: duplicateAction
+                // Show the shortcut while its separate focus guard keeps D available to text fields.
+                contentItem: Label {
+                    text: duplicateAction.text
+                    verticalAlignment: Text.AlignVCenter
+                    Label { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "D"; color: theme.muted }
+                }
+            }
+            MenuItem { action: joinAction }
+            MenuItem { action: deleteAction }
+            MenuItem { action: addStartSpaceAction }
+            MenuItem { action: addEndSpaceAction }
+            MenuSeparator {}
+            MenuItem { action: unlinkAudioAction }
+        }
     }
     Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled&&!preview.exporting;onActivated: root.choose() }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
+    Shortcut { sequence: "D"; autoRepeat: false; enabled: root.transportKeysEnabled && duplicateAction.enabled; onActivated: duplicateAction.trigger() }
     Shortcut { sequence: "Left"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position-5) }
     Shortcut { sequence: "Right"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position+5) }
     Shortcut { sequence: "Ctrl+Y"; enabled: root.transportKeysEnabled&&preview.canRedo; onActivated: preview.redo() }
@@ -184,6 +234,52 @@ ApplicationWindow {
             else root.clearPending()
         }
         onRejected: root.clearPending()
+    }
+    Dialog {
+        id: spaceDialog
+        objectName: "addSpaceDialog"
+        property bool atStart
+        property string error
+        title: atStart ? "Add space at project start" : "Add space at project end"
+        anchors.centerIn: parent
+        width: Math.min(root.width - 48, 360)
+        modal: true
+        function commit() {
+            if (preview.addSpace(atStart, spaceSeconds.text))
+                accept()
+            else {
+                error = preview.status
+                spaceSeconds.forceActiveFocus()
+            }
+        }
+        onOpened: { spaceSeconds.forceActiveFocus(); spaceSeconds.selectAll() }
+        footer: DialogButtonBox {
+            Button { text: "Cancel"; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            Button { text: "Add space"; onClicked: spaceDialog.commit() }
+        }
+        ColumnLayout {
+            width: parent.width
+            RowLayout {
+                TextField {
+                    id: spaceSeconds
+                    objectName: "spaceSeconds"
+                    Layout.preferredWidth: 120
+                    selectByMouse: true
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    Accessible.name: "Space duration in seconds"
+                    onAccepted: spaceDialog.commit()
+                    onTextEdited: spaceDialog.error = ""
+                }
+                Label { text: "seconds" }
+            }
+            Label { text: "Black video and silence."; color: theme.muted }
+            Label {
+                text: spaceDialog.error
+                visible: text.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+            }
+        }
     }
     Dialog {
         id: discardDialog
@@ -336,7 +432,14 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
                     Label { text: preview.lanesLinked ? "Linked audio/video" : "Independent audio/video"; color: root.mutedInk; font.pixelSize: 11 }
                 }
-                EditTimeline {Layout.fillWidth:true;Layout.fillHeight:true;preview:root.preview;theme:root.uiTheme}
+                EditTimeline {
+                    id: editTimeline
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    preview: root.preview
+                    theme: root.uiTheme
+                    onEditingRequested: properties.finishName()
+                }
             }
         }
         RowLayout {

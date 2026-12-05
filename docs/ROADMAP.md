@@ -15,12 +15,12 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    reserves, compound clips and their fades, and lane modes. The application
    directs users to Python when they open a Python project. See the [focused
    project smoke](DEVELOPMENT.md#checks).
-   - **Persistent source index cache — pending.** Save media indexes across
-     sessions and reuse them when opening projects with unchanged sources.
-     Rebuild indexes when a cache entry is missing, invalid or incompatible.
-     Verify that cached and freshly built indexes produce the same timing.
-3. **Editing commands.** Add duplicate via D and Ctrl-drag, clip names, and
-   explicit space at the beginning and end of the project.
+   - **Persistent source index cache — implemented.** Imports and project
+     opens reuse indexes for unchanged sources across sessions. A missing,
+     invalid or incompatible entry is rebuilt. The project smoke compares
+     cached indexes and exact source edges with fresh inspection.
+3. **Editing commands — implemented.** Duplicate with D or Ctrl-drag, edit
+   clip names in Properties, and add space at the start or end of the project.
 4. **Timeline navigation and selection.** Add zoom and fit, panning and
    scrolling during drags, Follow, boundary jumps, a time field, rectangle
    selection and selected duration.
@@ -30,8 +30,10 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
 6. **Export audio normalization.** Measure sample peaks after fades and
    overlaps and apply optional gain with a shared or per-channel target.
    This item can move earlier if export audio becomes a priority.
-7. **Playback controls and preferences.** Add the stereo peak meter, mute with
-   volume recall, listening gain up to 200%, fullscreen and theme persistence.
+7. **Playback controls and fullscreen.** Add the stereo peak meter, mute with
+   volume recall, listening gain up to 200%, and fullscreen.
+
+Dark mode and theme persistence are outside the scope of the C++ port.
 
 Two editing differences need agreement before changing accepted behavior.
 Python can create a crossfade by trimming into a neighbor, while the C++ trim

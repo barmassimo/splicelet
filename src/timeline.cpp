@@ -173,13 +173,9 @@ bool Model::unlink() {
     if (!state_.linked()) return false;
     State candidate = state_;
     candidate.audioClips = candidate.clips;
-    const auto reidentify = [&](const auto& visit, Clip& clip) -> void {
-        clip.id = candidate.nextId++;
-        for (auto& child : clip.children) visit(visit,child);
-    };
     for (auto& clip : *candidate.audioClips) {
         const auto old = clip.id;
-        reidentify(reidentify,clip);
+        assignIds(clip,candidate.nextId);
         if (candidate.active == Lane::Audio && candidate.selected.erase(old))
             candidate.selected.insert(clip.id);
         if (candidate.active == Lane::Audio && candidate.anchor == old)
@@ -267,7 +263,7 @@ bool Model::place(size_t source, std::optional<double> position, Lane lane) {
     state_ = std::move(candidate);
     return true;
 }
-bool Model::move(size_t index, double position, Lane lane) {
+bool Model::move(size_t index, double position, Lane lane, bool copying) {
     const auto& clips = state_.forLane(lane);
     if (index >= clips.size() || !std::isfinite(position) || position > 1e9) return false;
     const auto& anchor = clips[index];
@@ -285,7 +281,8 @@ bool Model::move(size_t index, double position, Lane lane) {
                 earliest = std::min(earliest,clip.start);
                 movingEdges.push_back(clip.start-anchor.start);
                 movingEdges.push_back(end(clip)-anchor.start);
-            } else {
+            }
+            if (copying || !moving.contains(clip.id)) {
                 fixedEdges.push_back(clip.start);
                 fixedEdges.push_back(end(clip));
             }
@@ -308,11 +305,12 @@ bool Model::move(size_t index, double position, Lane lane) {
     State candidate = state_;
     candidate.active = lane;
     candidate.selected = moving;
-    if (!state_.selected.contains(anchorId)) {
+    if (copying) candidate.selected.clear();
+    if (copying || !state_.selected.contains(anchorId)) {
         candidate.anchor.reset();
         candidate.audioAnchor.reset();
     }
-    candidate.anchorFor(lane) = anchorId;
+    if (!copying) candidate.anchorFor(lane) = anchorId;
     for (auto side : lanes) {
         if (side == Lane::Audio && candidate.linked()) break;
         auto& laneClips = candidate.forLane(side);
@@ -327,17 +325,103 @@ bool Model::move(size_t index, double position, Lane lane) {
             return false;
         const auto start = first->start + delta;
         const auto finish = end(after[-1]) + delta;
-        for (auto& clip : laneClips) {
-            if (moving.contains(clip.id)) clip.start = clip.start+delta;
-            else if (!(clip.start < start) && !(finish < end(clip))) return false;
+        if (std::ranges::any_of(laneClips,[&](const Clip& clip) {
+            return (copying || !moving.contains(clip.id)) && !(clip.start < start) && !(finish < end(clip));
+        })) return false;
+        if (copying) {
+            std::vector<Clip> copies(first,after);
+            for (auto& clip : copies) {
+                clip.start = clip.start+delta;
+                assignIds(clip,candidate.nextId);
+                candidate.selected.insert(clip.id);
+            }
+            candidate.anchorFor(side) = copies.front().id;
+            laneClips.insert(laneClips.end(),std::make_move_iterator(copies.begin()),std::make_move_iterator(copies.end()));
+        } else {
+            for (auto clip = first; clip != after; ++clip) clip->start = clip->start+delta;
         }
         std::ranges::sort(laneClips,[](const Clip& a,const Clip& b) { return a.start < b.start; });
         if (!valid(laneClips)) return false;
     }
     candidate.extent = std::max(laneEnd(candidate,Lane::Video),laneEnd(candidate,Lane::Audio));
+    if (copying) candidate.extent = std::max(state_.extent,candidate.extent);
     remember();
     state_ = std::move(candidate);
     return true;
+}
+void Model::assignIds(Clip& clip, uint64_t& nextId) {
+    if (nextId >= UINT64_MAX-1) throw std::overflow_error("No clip IDs are available.");
+    clip.id = nextId++;
+    for (auto& child : clip.children) assignIds(child,nextId);
+}
+void Model::extendStart(State& state, Time amount) const {
+    for (auto& clip : state.clips) clip.start = clip.start+amount;
+    if (state.audioClips)
+        for (auto& clip : *state.audioClips) clip.start = clip.start+amount;
+    state.extent = state.extent+amount;
+    state.leadingShift = state.leadingShift+amount;
+}
+bool Model::addSpace(Edge side, Time amount) {
+    if (!state_.hasClips() || !(Time{} < amount)) return false;
+    State candidate = state_;
+    if (side == Edge::Left) extendStart(candidate,amount);
+    else candidate.extent = candidate.extent+amount;
+    remember();
+    state_ = std::move(candidate);
+    return true;
+}
+bool Model::duplicate(double position) {
+    if (!std::isfinite(position) || state_.selected.size() > 1) return false;
+    const auto& clips = state_.forLane(state_.active);
+    const auto selected = std::ranges::find_if(clips,[&](const Clip& clip) {
+        return state_.selected.empty() ? clip.start.seconds() <= position && position < end(clip).seconds()
+                                       : state_.selected.contains(clip.id);
+    });
+    if (selected == clips.end()) return false;
+    const auto index = size_t(selected-clips.begin());
+    const Time duration = length(*selected);
+    const Time right = end(*selected);
+    size_t insertion = index+1;
+    Time start = right;
+    if (insertion < clips.size() && clips[insertion].start < right+duration) {
+        const Time left = selected->start-duration;
+        if (index && left < end(clips[index-1])) return false;
+        insertion = index;
+        start = left;
+    }
+
+    State candidate = state_;
+    Clip copy = *selected;
+    assignIds(copy,candidate.nextId);
+    if (start < Time{}) {
+        extendStart(candidate,Time{}-start);
+        start = {};
+    }
+    copy.start = start;
+    candidate.extent = std::max(candidate.extent,end(copy));
+    candidate.selected = {copy.id};
+    candidate.anchor.reset();
+    candidate.audioAnchor.reset();
+    candidate.anchorFor(candidate.active) = copy.id;
+    auto& target = candidate.forLane(candidate.active);
+    target.insert(target.begin()+insertion,std::move(copy));
+    if (!valid(target)) return false;
+    remember();
+    state_ = std::move(candidate);
+    return true;
+}
+bool Model::rename(uint64_t id, std::string name) {
+    for (auto lane : {Lane::Video,Lane::Audio}) {
+        if (lane == Lane::Audio && state_.linked()) break;
+        auto& clips = state_.forLane(lane);
+        const auto clip = std::ranges::find(clips,id,&Clip::id);
+        if (clip == clips.end()) continue;
+        if (clip->name == name) return false;
+        remember();
+        clip->name = std::move(name);
+        return true;
+    }
+    return false;
 }
 void Model::remember() { undo_.push_back(state_); redo_.clear(); }
 void Model::select(size_t index,bool toggle,bool extend,Lane lane) {
@@ -401,6 +485,7 @@ bool Model::join() {
     Clip joined;
     joined.id = candidate.nextId++;
     joined.start = first->start;
+    joined.name = first->name;
     joined.children.reserve(2);
     joined.children.push_back(std::move(*first));
     joined.children.push_back(std::move(*second));
@@ -463,6 +548,7 @@ std::optional<std::pair<Clip,Clip>> Model::splitClip(const Clip& original, doubl
         left.id = original.id;
         left.start = original.start;
         left.fades = right.fades = original.fades;
+        left.name = right.name = original.name;
         for (size_t i = 0; i < original.children.size(); ++i) {
             const auto& child = original.children[i];
             if (i && local >= child.start.seconds()-1e-9 && local < end(original.children[i-1]).seconds()-1e-9)
@@ -626,7 +712,10 @@ bool Model::erase() {
     state_.selected.clear();
     state_.anchor.reset();
     state_.audioAnchor.reset();
-    if (!state_.hasClips()) state_.extent = {};
+    if (!state_.hasClips()) {
+        state_.extent = {};
+        state_.leadingShift = {};
+    }
     return true;
 }
 bool Model::removeGap(size_t index, Lane lane) {

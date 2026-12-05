@@ -20,6 +20,7 @@ struct Document {
 };
 
 std::optional<SourceIdentity> sourceIdentity(const QString& path);
+bool validClipName(const QString& name);
 Document read(const QString& path);
 void write(const QString& path, const Document& document);
 }

@@ -5,8 +5,8 @@
 #include <vector>
 
 namespace media {
-struct Rational { int num = 0, den = 1; };
-struct AudioAnchor { int64_t pts, sample; };
+struct Rational { int num = 0, den = 1; bool operator==(const Rational&) const = default; };
+struct AudioAnchor { int64_t pts, sample; bool operator==(const AudioAnchor&) const = default; };
 struct Index {
     std::string path;
     bool video = false, audio = false;
@@ -20,6 +20,7 @@ struct Index {
     int64_t videoEndPts = 0;
     std::vector<int64_t> pts;
     std::vector<AudioAnchor> anchors;
+    bool operator==(const Index&) const = default;
 };
 struct Frame {
     double position = 0, end = 0;

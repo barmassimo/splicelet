@@ -1,7 +1,9 @@
 #include "preview.h"
 #include "editing_probe.h"
+#include "index_cache.h"
 #include <QCommandLineParser>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -22,6 +24,7 @@
 #include <QSettings>
 #include <QKeyEvent>
 #include <QTest>
+#include <QTimeZone>
 #include <iostream>
 #include <cmath>
 #include "build_info.h"
@@ -74,6 +77,95 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     preview.importUrls({local(files[0]),local(second),local(files[2])});
     ready();
     require(preview.importedSources().size() == 3,"Source import failed.");
+    const auto cacheDirectory = folder+"/source-index";
+    const auto never = [] { return false; };
+    const auto cachedFile = [&](const QString& path) {
+        return QDir(cacheDirectory).filePath(QString::fromLatin1(
+            QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex())+".index");
+    };
+    const auto checkIndex = [&](const QString& file) {
+        const auto path = QFileInfo(file).canonicalFilePath();
+        const auto identity = project::sourceIdentity(path);
+        require(identity.has_value(),"Cannot identify cache fixture.");
+        const auto cached = project::readCachedIndex(cacheDirectory,path,*identity,never);
+        const auto fresh = media::inspect(path.toStdString(),never);
+        require(cached == fresh && edit::Model(*cached).takeGrid() == edit::Model(fresh).takeGrid(),
+            "Cached index or exact source edges differ from fresh inspection.");
+        auto different = *identity;
+        ++different.size;
+        require(!project::readCachedIndex(cacheDirectory,path,different,never),
+            "A changed source identity reused a cache entry.");
+        return cachedFile(path);
+    };
+    checkIndex(files[0]);
+    const auto corruptIndex = checkIndex(second);
+    const auto warmIndex = checkIndex(files[2]);
+    const auto marker = QDateTime(QDate(2000,1,1),QTime(0,0),QTimeZone::utc());
+    {
+        QFile entry(warmIndex);
+        require(entry.open(QIODevice::ReadWrite) && entry.setFileTime(marker,QFileDevice::FileModificationTime),
+            "Cannot mark the warm cache entry.");
+    }
+
+    const auto click = [&](const QString& objectName, QFlags<Qt::KeyboardModifier> modifiers = {}) {
+        auto* item = findVisual(window->contentItem(),objectName);
+        if (!item) throw std::runtime_error(("Cannot find " + objectName).toStdString());
+        const auto point = item->mapToScene(QPointF(item->width()/2,item->height()/2)).toPoint();
+        QTest::mouseClick(window,Qt::LeftButton,modifiers,point);
+    };
+    const double originalDuration = preview.duration();
+    click("clipNameField");
+    QTest::keyClick(window,Qt::Key_A);
+    QTest::keyClick(window,Qt::Key_D);
+    require(preview.clips().size() == 1,"D duplicated while the clip-name field had focus.");
+    click("clip_0_0");
+    require(preview.selectedFades().value("customName").toString() == "ad",
+        "Clicking the timeline did not commit the edited clip name.");
+    QTest::keyClick(window,Qt::Key_D);
+    ready();
+    require(preview.clips().size() == 2 && preview.duration() == 2*originalDuration &&
+        preview.selectedFades().value("customName").toString() == "ad",
+        "D did not duplicate the named clip into adjacent space.");
+    preview.undo();
+    ready();
+
+    const auto enterSpace = [&](const char* actionName, const QString& seconds) {
+        auto* action = window->findChild<QObject*>(actionName);
+        require(action && QMetaObject::invokeMethod(action,"trigger",Q_ARG(QObject*,nullptr)),
+            "Cannot trigger Add space.");
+        QTest::qWait(50);
+        auto* field = findVisual(window->contentItem(),"spaceSeconds");
+        require(field && field->hasActiveFocus(),"Add space did not focus the duration field.");
+        field->setProperty("text","0");
+        QTest::keyClick(window,Qt::Key_Return);
+        require(field->hasActiveFocus(),"Invalid space unexpectedly closed the dialog.");
+        field->setProperty("text",seconds);
+        QTest::keyClick(window,Qt::Key_Return);
+        ready();
+    };
+    enterSpace("addStartSpaceAction","0.375");
+    require(preview.clips().first().toMap().value("start").toDouble() == .375 &&
+        std::abs(preview.position()-.375) < 1e-8,"Adding space at the start did not shift the clip and playhead.");
+    const auto trailing = int(std::ceil(originalDuration))+2;
+    enterSpace("addEndSpaceAction",QString::number(trailing));
+    require(std::abs(preview.duration()-originalDuration-trailing-.375) < 1e-8,
+        "Adding space at the end did not preserve the extent.");
+    auto* clip = findVisual(window->contentItem(),"clip_0_0");
+    require(clip,"Cannot find the clip for Ctrl-drag.");
+    const auto point = clip->mapToScene(QPointF(clip->width()/2,clip->height()/2));
+    const auto destination = point+QPointF(clip->width(),0);
+    QTest::mousePress(window,Qt::LeftButton,Qt::ControlModifier,point.toPoint());
+    QTest::mouseMove(window,destination.toPoint());
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::ControlModifier,destination.toPoint());
+    ready();
+    require(preview.clips().size() == 2 && preview.selectedFades().value("customName").toString() == "ad" &&
+        preview.clips().first().toMap().value("start").toDouble() == .375,"Ctrl-drag did not copy the clip.");
+    for (int i = 0; i < 3; ++i) {
+        preview.undo();
+        ready();
+    }
+    require(preview.clips().size() == 1 && preview.duration() == originalDuration &&
+        std::abs(preview.position()) < 1e-8,"Undo did not restore the extent and playhead.");
     preview.deleteSelected();
     ready();
     preview.removeSource(0);
@@ -92,6 +184,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     ready();
     const auto compound = preview.selectedFades().value("id").toString();
     require(preview.clips().size() == 1 && !compound.isEmpty(),"Cannot join the project smoke clips.");
+    preview.setClipName(compound,QString::fromUtf8("Opening shot — a & b"));
     preview.setSelectedFade(compound,true,true,length*.75);
     ready();
     preview.setSelectedFade(compound,false,false,length*.75);
@@ -106,6 +199,10 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     preview.selectClip(1,false,false,1);
     preview.deleteSelected();
     ready();
+    require(preview.addSpace(true,"0.125"),"Cannot add space at the start of both independent lanes.");
+    ready();
+    require(preview.addSpace(false,"0.375"),"Cannot add space at the end of both independent lanes.");
+    ready();
     preview.moveSource(2,1);
     const auto first = local(folder+"/first.splicelet");
     const auto copy = local(folder+"/copy.splicelet");
@@ -115,6 +212,8 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     const auto saved = project::read(first.toLocalFile());
     require(saved.sourceOrder == std::vector<size_t>{2,1} && !saved.sources[0].identity &&
         saved.timeline.audioClips && saved.timeline.audioClips->size() == 1 && saved.timeline.clips.size() == 2 &&
+        saved.timeline.clips[0].start == edit::Time(1,8) && saved.timeline.audioClips->front().start == edit::Time(1,8) &&
+        saved.timeline.clips[0].name == "Opening shot — a & b" &&
         saved.timeline.clips[0].children.size() == 2 && edit::Time{} < saved.timeline.clips[0].fades.video.in &&
         edit::Time{} < saved.timeline.clips[0].fades.audio.out && !saved.timeline.clips[0].children[1].leftReserve.empty() &&
         length < saved.timeline.clips[1].start.seconds(),"Smoke project did not exercise the intended timeline and effects.");
@@ -124,6 +223,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     preview.redo();
     ready();
     require(!preview.dirty(),"Redo should return to the saved project.");
+    save(corruptIndex,"incomplete cache entry");
     preview.openProject(first);
     preview.cancelImport();
     preview.openRecentProject(first.toLocalFile());
@@ -131,9 +231,18 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     if (preview.dirty() || preview.canUndo() || preview.lanesLinked() || preview.clips().size() != 2 ||
         preview.displayAspect() != aspect)
         throw std::runtime_error(("Reopening the saved montage failed: " + preview.status()).toStdString());
+    require(QFileInfo(warmIndex).lastModified() == marker,"Reopening rewrote an unchanged index.");
+    checkIndex(second);
     require(preview.saveProject(copy) && read(copy) == expected &&
         preview.recentProjects().size() == 2 && preview.recentProjects().front() == copy.toLocalFile(),
         "Save As did not round-trip the project or update recents.");
+    preview.selectClip(0);
+    QTest::qWait(50);
+    auto* nameField = findVisual(window->contentItem(),"clipNameField");
+    require(nameField && nameField->isVisible() &&
+        nameField->property("text").toString() == QString::fromUtf8("Opening shot — a & b"),
+        "Properties did not display the name after reopening.");
+    require(window->grabWindow().save(folder+"/timeline-editing.png"),"Cannot save the timeline screenshot.");
     preview.selectClip(1);
     preview.deleteSelected();
     ready();
@@ -279,7 +388,8 @@ int main(int argc, char** argv) {
             QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,projectOutput);
         }
         auto* provider = new FrameProvider;
-        Preview preview(provider,parser.isSet("muted"));
+        Preview preview(provider,parser.isSet("muted"),
+            parser.isSet("project-smoke") ? projectOutput+"/source-index" : project::indexCacheDirectory());
         QQmlApplicationEngine engine;
         engine.addImageProvider("frames",provider);
         engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)},{"buildLabel",BUILD_LABEL}});

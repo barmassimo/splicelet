@@ -9,8 +9,13 @@ Item {
     required property var theme
     readonly property var clip: preview.selectedFades
     readonly property string clipId: clip.id || ""
-    readonly property bool editing: videoIn.editing || videoOut.editing || audioIn.editing || audioOut.editing
+    readonly property bool editing: clipNameField.activeFocus || videoIn.editing || videoOut.editing || audioIn.editing || audioOut.editing
     enabled: !preview.importing
+    function finishName() {
+        clipNameField.commit()
+        clipNameField.focus = false
+    }
+    onClipIdChanged: if (clipNameField.activeFocus) finishName()
 
     component FadeField: RowLayout {
         id: control
@@ -168,13 +173,42 @@ Item {
             spacing: 1
             RowLayout {
                 Layout.fillWidth: true
-                Label {
+                TextField {
+                    id: clipNameField
+                    objectName: "clipNameField"
                     Layout.fillWidth: true
-                    text: panel.clip.name || ""
-                    elide: Text.ElideRight
-                    font.bold: true
+                    Layout.minimumWidth: 40
+                    implicitHeight: 23
+                    topPadding: 1
+                    bottomPadding: 1
+                    verticalAlignment: Text.AlignVCenter
+                    placeholderText: panel.clip.name || ""
+                    Accessible.name: "Clip name"
                     font.pixelSize: 11
-                    color: panel.theme.text
+                    selectByMouse: true
+                    property string editId
+                    property string draft
+                    property bool modified: false
+                    function commit() {
+                        if (!modified)
+                            return
+                        modified = false
+                        panel.preview.setClipName(editId, draft)
+                    }
+                    onActiveFocusChanged: if (activeFocus) editId = panel.clipId
+                    onTextEdited: {
+                        draft = text
+                        modified = true
+                    }
+                    onAccepted: panel.finishName()
+                    onEditingFinished: commit()
+                    Binding {
+                        target: clipNameField
+                        property: "text"
+                        value: panel.clip.customName || ""
+                        when: !clipNameField.activeFocus
+                        restoreMode: Binding.RestoreNone
+                    }
                 }
                 Label {
                     text: panel.preview.formatTime(panel.clip.duration || 0)
