@@ -5,6 +5,26 @@ Item {
     objectName: "editTimeline"
     required property var preview
     required property var theme
+    clip: true
+    property real viewStart: 0
+    property real zoomDuration: 0
+    property bool followEnabled: false
+    readonly property real totalDuration: Math.max(.001, preview.duration)
+    readonly property real visibleDuration: zoomDuration > 0 ? Math.min(totalDuration, zoomDuration) : totalDuration
+    readonly property real secondsPerPixel: visibleDuration / Math.max(1, width)
+    readonly property bool zoomed: visibleDuration < totalDuration - .000001
+    readonly property real playheadPosition: preview.position
+    readonly property real tickStep: {
+        const minimum = secondsPerPixel * 95
+        const scale = Math.pow(10, Math.floor(Math.log10(minimum)))
+        return ([1, 2, 5, 10].find(multiplier => multiplier * scale >= minimum) || 10) * scale
+    }
+    readonly property int firstTick: Math.max(0, Math.ceil(viewStart / tickStep - 1e-8))
+    readonly property int tickCount: preview.hasClips
+        ? Math.max(0, Math.floor(Math.min(totalDuration, viewStart + visibleDuration) / tickStep + 1e-8) - firstTick + 1) : 0
+    property var edgeDrag: null
+    property real edgeDragX: 0
+    property int edgeDragModifiers: 0
     property int trimIndex: -1
     property int moveIndex: -1
     property int gestureLane: 0
@@ -12,7 +32,100 @@ Item {
     property real moveAnchor: 0
     property real moveDelta: 0
     readonly property bool gestureActive: moveIndex >= 0 || trimIndex >= 0
+    readonly property bool clipDragging: moveIndex >= 0 && edgeDrag !== null
+    readonly property bool copyingClip: clipDragging && Boolean(edgeDragModifiers & Qt.ControlModifier)
     signal editingRequested()
+
+    function xAt(time) { return (time - viewStart) / secondsPerPixel }
+    function timeAt(x) { return viewStart + x * secondsPerPixel }
+    function clampView(start) { return Math.max(0, Math.min(totalDuration - visibleDuration, start)) }
+    function centerPlayhead() { viewStart = zoomed ? playheadPosition - visibleDuration / 2 : 0 }
+    function zoom(factor, x) {
+        if (!preview.hasClips || gestureActive || ruler.pressed)
+            return
+        const anchor = timeAt(x)
+        zoomDuration = Math.min(totalDuration, Math.max(.1, visibleDuration / factor))
+        if (!zoomed)
+            zoomDuration = 0
+        if (followEnabled)
+            centerPlayhead()
+        else
+            viewStart = clampView(anchor - x * secondsPerPixel)
+    }
+    function fitSelection() {
+        if (gestureActive || ruler.pressed)
+            return
+        const range = preview.selectionRange
+        zoomDuration = preview.selectionCount ? Math.max(.1, (range.end - range.start) * 1.12) : 0
+        if (!zoomed)
+            zoomDuration = 0
+        if (followEnabled)
+            centerPlayhead()
+        else
+            viewStart = clampView((range.start + range.end - visibleDuration) / 2)
+    }
+    function pan(seconds) {
+        followEnabled = false
+        viewStart = clampView(viewStart + seconds)
+    }
+    function handleWheel(wheel, x, horizontal) {
+        const pixels = wheel.pixelDelta.x || wheel.pixelDelta.y
+        const angles = wheel.angleDelta.x || wheel.angleDelta.y
+        if (horizontal !== Boolean(wheel.pixelDelta.x || wheel.angleDelta.x) || !preview.hasClips
+                || gestureActive || ruler.pressed || (!pixels && !angles)) {
+            wheel.accepted = false
+            return
+        }
+        if (wheel.modifiers & Qt.ControlModifier)
+            zoom(Math.pow(1.35, angles / 120 || pixels / 40), x)
+        else
+            pan(-(pixels ? pixels * secondsPerPixel : angles / 120 * visibleDuration * .15))
+        wheel.accepted = true
+    }
+    function trackDrag(area, x, modifiers) {
+        edgeDragX = x
+        edgeDragModifiers = modifiers
+        edgeDrag = area
+    }
+    function stopDrag() { edgeDrag = null }
+    function updateDragControl(pressed) {
+        if (clipDragging)
+            edgeDrag.updateDrag(edgeDragX, pressed ? edgeDragModifiers | Qt.ControlModifier
+                                                   : edgeDragModifiers & ~Qt.ControlModifier)
+    }
+    onPlayheadPositionChanged: if (followEnabled) centerPlayhead()
+    onFollowEnabledChanged: if (followEnabled) centerPlayhead()
+    onVisibleDurationChanged: if (followEnabled) centerPlayhead()
+    onTotalDurationChanged: if (!followEnabled) viewStart = clampView(viewStart)
+
+    WheelHandler {
+        id: verticalWheel
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: wheel => root.handleWheel(wheel, verticalWheel.point.position.x, false)
+    }
+    WheelHandler {
+        id: horizontalWheel
+        target: null
+        orientation: Qt.Horizontal
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: wheel => root.handleWheel(wheel, horizontalWheel.point.position.x, true)
+    }
+    Timer {
+        interval: 40
+        repeat: true
+        running: root.edgeDrag !== null && root.zoomed
+        onTriggered: {
+            const x = root.edgeDragX
+            const direction = x < 20 ? -1 : x > root.width - 20 ? 1 : 0
+            if (!direction)
+                return
+            const previous = root.viewStart
+            root.pan(direction * root.visibleDuration * .02)
+            if (root.viewStart !== previous)
+                root.edgeDrag.updateDrag(x, root.edgeDragModifiers)
+        }
+    }
 
     function clipsFor(lane) {
         return lane === 0 ? preview.clips : preview.audioClips
@@ -88,7 +201,24 @@ Item {
 
     Connections {
         target: root.preview
-        function onEditChanged() { root.clearTrim(); root.moveIndex = -1 }
+        function onEditChanged() {
+            if (root.gestureActive) {
+                root.clearTrim()
+                root.moveIndex = -1
+                root.stopDrag()
+            }
+            if (!root.zoomed) {
+                root.zoomDuration = 0
+                root.viewStart = 0
+            }
+            if (root.followEnabled)
+                root.centerPlayhead()
+        }
+        function onTimelineViewReset() {
+            root.followEnabled = false
+            root.zoomDuration = 0
+            root.viewStart = 0
+        }
     }
 
     DropArea {
@@ -98,9 +228,8 @@ Item {
         enabled: !root.preview.importing && !root.preview.exporting
         keys: ["splicelet-source"]
         function positionAt(x, bypassSnap) {
-            const secondsPerPixel = root.preview.duration / Math.max(1, width)
-            const position = Math.max(0, x * secondsPerPixel)
-            return bypassSnap ? position : root.snappedTrimPosition(position, secondsPerPixel, false)
+            const position = Math.max(0, root.timeAt(x))
+            return bypassSnap ? position : root.snappedTrimPosition(position, root.secondsPerPixel, false)
         }
         onDropped: function(drop) {
             if (!drop.source)
@@ -112,8 +241,8 @@ Item {
         }
         Rectangle {
             visible: sourceDrop.containsDrag && sourceDrop.drag.source !== null
-            x: visible ? Math.min(parent.width - width, sourceDrop.positionAt(sourceDrop.drag.x,
-                sourceDrop.drag.source.bypassSnap) * root.width / Math.max(.001, root.preview.duration)) : 0
+            x: visible ? Math.min(parent.width - width, root.xAt(sourceDrop.positionAt(sourceDrop.drag.x,
+                sourceDrop.drag.source.bypassSnap))) : 0
             y: 21
             width: 2
             height: Math.max(0, parent.height - y)
@@ -122,25 +251,124 @@ Item {
     }
 
     Repeater {
-        model: 9
-        Label {required property int index;x: index*(root.width-60)/8;text:root.preview.duration<60?(root.preview.duration*index/8).toFixed(2)+"s":root.preview.formatTime(root.preview.duration*index/8).slice(root.preview.duration>=3600?0:3,8);color:root.theme.muted;font.pixelSize:10;font.family:"Consolas"}
+        model: root.tickCount
+        Item {
+            required property int index
+            readonly property real time: (root.firstTick + index) * root.tickStep
+            x: root.xAt(time)
+            Rectangle { y: 14; width: 1; height: 6; color: root.theme.tick }
+            Label {
+                x: Math.max(-parent.x, Math.min(-implicitWidth / 2, root.width - parent.x - implicitWidth))
+                text: root.totalDuration < 60 ? Number(parent.time.toFixed(3)) + "s"
+                    : root.preview.formatTime(parent.time).slice(root.totalDuration >= 3600 ? 0 : 3,
+                        root.tickStep >= 1 ? 8 : 12)
+                color: root.theme.muted
+                font.pixelSize: 10
+                font.family: "Consolas"
+            }
+        }
+    }
+    function seekAt(x, modifiers) {
+        let target = Math.max(0, Math.min(preview.duration, timeAt(x)))
+        if (!preview.lanesLinked && !(modifiers & Qt.AltModifier))
+            target = snappedTrimPosition(target, secondsPerPixel, false)
+        preview.seek(target)
     }
     MouseArea {
-        x: 0; y: 0; width: parent.width; height: 20
+        id: ruler
+        objectName: "timelineRuler"
+        width: parent.width; height: 22
         enabled: root.preview.hasClips && !root.preview.importing
         cursorShape: Qt.PointingHandCursor
-        function seekAt(mouse) {
-            const secondsPerPixel = root.preview.duration / width
-            let target = mouse.x * secondsPerPixel
-            if (!root.preview.lanesLinked && !(mouse.modifiers & Qt.AltModifier))
-                target = root.snappedTrimPosition(target,secondsPerPixel,false)
-            root.preview.seek(target)
+        preventStealing: true
+        property point origin
+        property real startTime
+        property real endTime
+        property real endY
+        property string gesture: ""
+        property bool selecting: false
+        property bool toggle: false
+        property int initialLane: 0
+        property var selectionBaseline: []
+
+        function updateDrag(x, modifiers) {
+            if (!selecting) {
+                root.seekAt(x, modifiers)
+                return
+            }
+            endTime = root.timeAt(Math.max(0, Math.min(width, x)))
+            const hits = new Set()
+            for (let lane = 0; lane < 2; ++lane) {
+                if ((lane === 0 && !root.preview.hasVideo && root.preview.lanesLinked)
+                        || (lane === 1 && !root.preview.hasAudio) || endY <= 23 + lane * 29)
+                    continue
+                for (const clip of root.clipsFor(lane)) {
+                    if (clip.start < Math.max(startTime, endTime) && clip.end > Math.min(startTime, endTime))
+                        hits.add(clip.id)
+                }
+            }
+            if (toggle) {
+                for (const id of selectionBaseline) {
+                    if (!hits.delete(id))
+                        hits.add(id)
+                }
+            }
+            root.preview.selectClips(Array.from(hits), initialLane)
         }
         onPressed: function(mouse) {
+            root.followEnabled = false
+            // Return from the time field or Properties to the timeline shortcuts.
             root.editingRequested()
-            seekAt(mouse)
+            origin = Qt.point(mouse.x, mouse.y)
+            startTime = root.timeAt(mouse.x)
+            endTime = startTime
+            endY = mouse.y
+            gesture = ""
+            selecting = false
+            toggle = Boolean(mouse.modifiers & Qt.ControlModifier)
+            initialLane = root.preview.activeLane
+            const clips = root.preview.lanesLinked ? root.preview.clips : root.preview.clips.concat(root.preview.audioClips)
+            selectionBaseline = clips.filter(clip => clip.selected).map(clip => clip.id)
         }
-        onPositionChanged: mouse => { if (pressed) seekAt(mouse) }
+        onPositionChanged: function(mouse) {
+            if (!pressed)
+                return
+            const dx = mouse.x - origin.x, dy = mouse.y - origin.y
+            if (!gesture && Math.hypot(dx, dy) >= 4)
+                gesture = mouse.y >= height || Math.abs(dy) >= Math.abs(dx) ? "box" : "scrub"
+            if (gesture === "box" && (mouse.y >= height || selecting)) {
+                selecting = true
+                endY = Math.max(0, Math.min(root.height, mouse.y))
+            }
+            if (selecting || gesture === "scrub") {
+                root.trackDrag(ruler, mouse.x, mouse.modifiers)
+                updateDrag(mouse.x, mouse.modifiers)
+            }
+        }
+        onReleased: function(mouse) {
+            if (selecting)
+                endY = Math.max(0, Math.min(root.height, mouse.y))
+            updateDrag(mouse.x, mouse.modifiers)
+            selecting = false
+            root.stopDrag()
+        }
+        onCanceled: {
+            if (selecting)
+                root.preview.selectClips(selectionBaseline, initialLane)
+            selecting = false
+            root.stopDrag()
+        }
+    }
+    Rectangle {
+        objectName: "selectionRectangle"
+        z: 5
+        visible: ruler.selecting
+        x: root.xAt(Math.min(ruler.startTime, ruler.endTime))
+        y: Math.min(ruler.origin.y, ruler.endY)
+        width: Math.abs(ruler.endTime - ruler.startTime) / root.secondsPerPixel
+        height: Math.abs(ruler.endY - ruler.origin.y)
+        color: root.theme.selected; opacity: .55
+        border.color: root.theme.accent
     }
     component GapItem: Rectangle {
         id: gap
@@ -148,8 +376,8 @@ Item {
         required property int index
         required property int laneIndex
         objectName: "gap_" + root.gapIndexName(laneIndex,index)
-        x: root.width*modelData.start/Math.max(.001,root.preview.duration)
-        width: Math.max(2,root.width*(modelData.end-modelData.start)/Math.max(.001,root.preview.duration))
+        x: root.xAt(modelData.start)
+        width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
         height: root.preview.lanesLinked ? 53 : 24
         color: root.theme.gap
         border.color: root.theme.gapBorder
@@ -157,7 +385,8 @@ Item {
             anchors.fill: parent
             onClicked: function(mouse) {
                 const controller = root.preview
-                const target = gap.modelData.start+mouse.x/width*(gap.modelData.end-gap.modelData.start)
+                const target = root.timeAt(mapToItem(root, mouse.x, mouse.y).x)
+                root.followEnabled = false
                 root.editingRequested()
                 controller.seek(target)
             }
@@ -165,7 +394,8 @@ Item {
         HoverHandler { id: gapHover }
         Button {
             objectName: "gapRemove_" + root.gapIndexName(gap.laneIndex,gap.index)
-            anchors.centerIn: parent
+            anchors.verticalCenter: parent.verticalCenter
+            x: Math.max(0, Math.min(gap.width - width, (Math.max(0, gap.x) + Math.min(root.width, gap.x + gap.width) - width) / 2 - gap.x))
             width: 24; height: 24; text: "×"
             visible: gapHover.hovered || hovered
             enabled: !root.preview.importing
@@ -206,72 +436,83 @@ Item {
                     objectName: "clip_"+lane.index+"_"+index
                     required property var modelData
                     required property int index
-                    x:root.width*modelData.start/Math.max(.001,root.preview.duration)
-                    width:Math.max(2,root.width*(modelData.end-modelData.start)/Math.max(.001,root.preview.duration));height:24;radius:3
+                    x: root.xAt(modelData.start)
+                    width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
+                    height: 24; radius: 3
                     z: modelData.selected ? 1 : 0
                     color:modelData.selected?root.theme.selected:root.theme.clip
                     border.color:modelData.selected?root.theme.accent:root.theme.wave
-                    Label {anchors.fill:parent;anchors.margins:4;text:timelineClip.modelData.name;textFormat:Text.PlainText;color:root.theme.text;elide:Text.ElideRight;font.pixelSize:11;horizontalAlignment:Text.AlignHCenter}
+                    Label {
+                        x: Math.max(0, -timelineClip.x) + 4
+                        width: Math.max(0, Math.min(timelineClip.width, root.width - timelineClip.x) - x - 4)
+                        height: timelineClip.height
+                        text: timelineClip.modelData.name
+                        textFormat: Text.PlainText
+                        color: root.theme.text
+                        elide: Text.ElideRight
+                        font.pixelSize: 11
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                     MouseArea {
+                        id: clipMouse
                         anchors.fill: parent
                         enabled: !root.preview.importing
                         preventStealing: true
-                        cursorShape: pressed && moved ? (copying ? Qt.DragCopyCursor : Qt.ClosedHandCursor) : Qt.OpenHandCursor
+                        cursorShape: Qt.OpenHandCursor
                         property real pressX
-                        property real secondsPerPixel
+                        property real pressTime
                         property real originalStart
                         property bool moved: false
                         property bool canMove: false
-                        property bool copying: false
 
-                        function updateMove(mouse) {
-                            const delta = mapToItem(root, mouse.x, mouse.y).x - pressX
-                            if (!canMove || (!moved && Math.abs(delta) < 4))
+                        function updateDrag(x, modifiers) {
+                            if (!canMove || (!moved && Math.abs(x - pressX) < 4))
                                 return
                             moved = true
-                            copying = !!(mouse.modifiers & Qt.ControlModifier)
                             if (root.moveIndex !== timelineClip.index)
                                 return
-                            let target = originalStart + delta * secondsPerPixel
-                            if (!(mouse.modifiers & Qt.AltModifier))
-                                target = root.snappedMovePosition(target, secondsPerPixel, copying)
+                            root.trackDrag(clipMouse, x, modifiers)
+                            let target = originalStart + root.timeAt(x) - pressTime
+                            if (!(modifiers & Qt.AltModifier))
+                                target = root.snappedMovePosition(target, root.secondsPerPixel, root.copyingClip)
                             const earliest = Math.min(...root.moveItems.map(item => item.start))
                             root.moveDelta = Math.max(-earliest, target - originalStart)
                         }
 
                         onPressed: function(mouse) {
+                            root.followEnabled = false
                             pressX = mapToItem(root, mouse.x, mouse.y).x
-                            secondsPerPixel = Math.max(.001, root.preview.duration) / root.width
+                            pressTime = root.timeAt(pressX)
                             originalStart = timelineClip.modelData.start
                             root.moveItems = root.movingItems(timelineClip.modelData,lane.index)
                             root.moveAnchor = originalStart
                             root.moveDelta = 0
                             root.gestureLane = lane.index
                             moved = false
-                            copying = !!(mouse.modifiers & Qt.ControlModifier)
-                            canMove = copying || !(mouse.modifiers & Qt.ShiftModifier)
+                            canMove = (mouse.modifiers & Qt.ControlModifier) || !(mouse.modifiers & Qt.ShiftModifier)
                             root.moveIndex = timelineClip.index
                         }
                         onPositionChanged: function(mouse) {
                             if (pressed)
-                                updateMove(mouse)
+                                updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
                         }
                         onReleased: function(mouse) {
-                            updateMove(mouse)
+                            updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
+                            root.stopDrag()
                             if (root.moveIndex !== timelineClip.index)
                                 return
                             const index = timelineClip.index
                             const side = lane.index
                             const target = originalStart + root.moveDelta
                             const dragged = moved
-                            const copy = copying
                             const controller = root.preview
                             const toggle = !!(mouse.modifiers & Qt.ControlModifier)
                             const extend = !!(mouse.modifiers & Qt.ShiftModifier)
                             root.moveIndex = -1
                             root.editingRequested()
                             if (dragged) {
-                                if (copy)
+                                if (toggle)
                                     controller.duplicateClipAt(index, target, side)
                                 else
                                     controller.moveClip(index, target, side)
@@ -279,7 +520,13 @@ Item {
                                 controller.selectClip(index, toggle, extend, side)
                             }
                         }
-                        onCanceled: { root.moveIndex = -1; root.clearTrim() }
+                        onCanceled: { root.moveIndex = -1; root.stopDrag() }
+                        onDoubleClicked: function(mouse) {
+                            if (!moved) {
+                                root.editingRequested()
+                                root.seekAt(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
+                            }
+                        }
 
                     }
                     Repeater {
@@ -304,20 +551,20 @@ Item {
                                 preventStealing: true
                                 cursorShape: Qt.SizeHorCursor
                                 property real pressX
-                                property real secondsPerPixel
+                                property real pressTime
                                 property real originalEdge
                                 property bool moved: false
 
-                                function updateTrim(mouse) {
-                                    const delta = mapToItem(root, mouse.x, mouse.y).x - pressX
-                                    if (!moved && Math.abs(delta) < 4)
+                                function updateDrag(x, modifiers) {
+                                    if (!moved && Math.abs(x - pressX) < 4)
                                         return
                                     moved = true
                                     if (root.trimIndex !== timelineClip.index)
                                         return
-                                    let target = originalEdge + delta * secondsPerPixel
-                                    if (!(mouse.modifiers & Qt.AltModifier))
-                                        target = root.snappedTrimPosition(target, secondsPerPixel)
+                                    root.trackDrag(edgeMouse, x, modifiers)
+                                    let target = originalEdge + root.timeAt(x) - pressTime
+                                    if (!(modifiers & Qt.AltModifier))
+                                        target = root.snappedTrimPosition(target, root.secondsPerPixel)
                                     const candidate = root.preview.trimTarget(timelineClip.index, handle.leftEdge, target, lane.index)
                                     if (candidate.start !== undefined) {
                                         root.trimStart = candidate.start
@@ -326,8 +573,9 @@ Item {
                                 }
 
                                 onPressed: function(mouse) {
+                                    root.followEnabled = false
                                     pressX = mapToItem(root, mouse.x, mouse.y).x
-                                    secondsPerPixel = Math.max(.001, root.preview.duration) / root.width
+                                    pressTime = root.timeAt(pressX)
                                     originalEdge = handle.leftEdge ? timelineClip.modelData.start : timelineClip.modelData.end
                                     moved = false
                                     root.trimStart = timelineClip.modelData.start
@@ -337,10 +585,11 @@ Item {
                                 }
                                 onPositionChanged: function(mouse) {
                                     if (pressed)
-                                        updateTrim(mouse)
+                                        updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
                                 }
                                 onReleased: function(mouse) {
-                                    updateTrim(mouse)
+                                    updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
+                                    root.stopDrag()
                                     if (root.trimIndex !== timelineClip.index)
                                         return
                                     const index = timelineClip.index
@@ -358,7 +607,7 @@ Item {
                                     else
                                         controller.selectClip(index, toggle, extend, side)
                                 }
-                                onCanceled: root.clearTrim()
+                                onCanceled: { root.clearTrim(); root.stopDrag() }
                             }
                         }
                     }
@@ -372,8 +621,8 @@ Item {
                     readonly property var outgoing: index > 0 ? lane.clips[index-1] : null
                     z: 2
                     visible: !!incoming && !!outgoing && incoming.start < outgoing.end
-                    x: (incoming ? incoming.start : 0) * lane.width / Math.max(.001, root.preview.duration)
-                    width: visible ? (outgoing.end-incoming.start) * lane.width / Math.max(.001, root.preview.duration) : 0
+                    x: root.xAt(incoming ? incoming.start : 0)
+                    width: visible ? (outgoing.end - incoming.start) / root.secondsPerPixel : 0
                     height: lane.height
                     color: root.theme.accent
                     opacity: .28
@@ -386,8 +635,8 @@ Item {
                 Rectangle {
                     required property var modelData
                     z: 3
-                    x: root.width * (modelData.start + root.moveDelta) / Math.max(.001,root.preview.duration)
-                    width: Math.max(2,root.width * (modelData.end-modelData.start) / Math.max(.001,root.preview.duration))
+                    x: root.xAt(modelData.start + root.moveDelta)
+                    width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
                     height: lane.height
                     radius: 3
                     color: "transparent"
@@ -398,8 +647,8 @@ Item {
             Rectangle {
                 z: 3
                 visible: root.trimIndex >= 0 && (root.preview.lanesLinked || lane.index === root.gestureLane)
-                x: root.width * root.trimStart / Math.max(.001, root.preview.duration)
-                width: Math.max(2, root.width * (root.trimEnd - root.trimStart) / Math.max(.001, root.preview.duration))
+                x: root.xAt(root.trimStart)
+                width: Math.max(2, (root.trimEnd - root.trimStart) / root.secondsPerPixel)
                 height: lane.height
                 radius: 3
                 color: "transparent"
@@ -408,5 +657,34 @@ Item {
             }
         }
     }
-    Rectangle {x:root.preview.duration>0?(root.width-2)*root.preview.position/root.preview.duration:0;y:17;width:2;height:63;color:root.theme.playhead;visible:root.preview.hasClips}
+    Rectangle {
+        readonly property real playheadX: root.xAt(root.playheadPosition)
+        x: Math.min(root.width - width, playheadX)
+        y: 17; width: 2; height: 59
+        visible: root.preview.hasClips && playheadX >= 0 && playheadX <= root.width
+        color: root.followEnabled ? root.theme.followPlayhead : root.theme.playhead
+        Rectangle { x: -3; y: -3; width: 8; height: 7; radius: 2; color: parent.color }
+    }
+    ScrollBar {
+        id: scroll
+        objectName: "timelineScrollBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 12
+        orientation: Qt.Horizontal
+        focusPolicy: Qt.NoFocus
+        policy: ScrollBar.AlwaysOn
+        enabled: root.zoomed
+        minimumSize: Math.min(1, 20 / Math.max(1, width))
+        size: root.visibleDuration / root.totalDuration
+        onPressedChanged: if (pressed) root.followEnabled = false
+        onPositionChanged: if (pressed) root.viewStart = root.clampView(position * root.totalDuration)
+        Binding {
+            target: scroll; property: "position"
+            value: root.clampView(root.viewStart) / root.totalDuration
+            when: !scroll.pressed
+            restoreMode: Binding.RestoreNone
+        }
+    }
 }

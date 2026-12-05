@@ -159,7 +159,11 @@ to QML are throttled to about 10 Hz.
 
 The QML window contains the Properties and Sources tabs, fitted preview, transport, menus and
 clip lanes. Clip clicks select without seeking; the ruler navigates and
-gap controls close gaps. Model notifications are separate from transport ticks,
+gap controls close gaps. The timeline viewport maps project seconds into pixels
+for the ruler, clip geometry and pointer gestures. Zoom, panning and Follow
+are QML view state. Boundary jumps use the active lane's model edges, and the
+selected length merges occupied intervals across the selected clips. Model
+notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate
 transport/edit shortcuts. Appearance is session-local and separate from the
 Python editor's settings.

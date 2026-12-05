@@ -25,18 +25,22 @@
 #include <QKeyEvent>
 #include <QTest>
 #include <QTimeZone>
+#include <QWheelEvent>
 #include <iostream>
 #include <cmath>
 #include "build_info.h"
 
 namespace {
-class FrameKeys final:public QObject {
+class EditorKeys final:public QObject {
 public:
-    FrameKeys(QQuickWindow* window,Preview* preview):window_(window),preview_(preview){}
+    EditorKeys(QQuickWindow* window,Preview* preview):window_(window),preview_(preview){}
 protected:
     bool eventFilter(QObject* receiver,QEvent* event) override {
-        if(receiver!=window_||event->type()!=QEvent::KeyPress||!window_->property("transportKeysEnabled").toBool())return false;
+        if (receiver != window_ || (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)) return false;
         auto* key=static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Control)
+            QMetaObject::invokeMethod(window_, "dragControlChanged", Q_ARG(bool, event->type() == QEvent::KeyPress));
+        if (event->type() != QEvent::KeyPress || !window_->property("transportKeysEnabled").toBool()) return false;
         if(key->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))return false;
         if(key->text()=="<"||key->key()==Qt::Key_Less){preview_->step(-1);event->accept();return true;}
         if(key->text()==">"||key->key()==Qt::Key_Greater){preview_->step(1);event->accept();return true;}
@@ -54,6 +58,112 @@ void save(const QString& path, const QByteArray& bytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() || !file.flush())
         throw std::runtime_error("Cannot write probe output.");
+}
+void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto ready = [&] {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (preview.busy() && timeout.elapsed() < 15000) QTest::qWait(20);
+        require(!preview.busy(), "Timeline navigation timed out waiting for preview.");
+    };
+    const auto item = [&](const char* name) {
+        auto* found = findVisual(window->contentItem(), name);
+        if (!found) throw std::runtime_error(std::string("Missing timeline control: ") + name);
+        return found;
+    };
+    preview.open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    ready();
+    require(preview.hasVideo() && preview.hasAudio() && preview.duration() >= 2, "Use a video with audio at least two seconds long.");
+    const auto duration = preview.duration();
+    auto* timeline = item("editTimeline");
+    const auto number = [timeline](const char* property) { return timeline->property(property).toDouble(); };
+    const auto following = [timeline] { return timeline->property("followEnabled").toBool(); };
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+    const auto point = [timeline](double fraction, double y) {
+        return timeline->mapToScene({timeline->width() * fraction, y}).toPoint();
+    };
+    const auto dragBox = [&](double start, double end, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QTest::mousePress(window, Qt::LeftButton, modifiers, point(start, 10));
+        QTest::mouseMove(window, point(end, 73));
+        QTest::mouseRelease(window, Qt::LeftButton, modifiers, point(end, 73));
+    };
+    const auto wheel = [&](QPoint angles, Qt::KeyboardModifiers modifiers) {
+        const auto pos = point(.3, 10);
+        QWheelEvent event(pos, window->mapToGlobal(pos), {}, angles, Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &event);
+    };
+
+    preview.seek(duration / 3);
+    ready();
+    preview.cut();
+    ready();
+    const auto cut = preview.selectionRange().value("start").toDouble();
+    require(cut > 0 && cut < duration, "The fixture did not split.");
+    QTest::keyClick(window, Qt::Key_Home);
+    QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+    require(near(preview.position(), cut), "Ctrl+Right missed the clip boundary.");
+    QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+    require(near(preview.position(), 0), "Ctrl+Left missed the project start.");
+    ready();
+
+    auto* field = item("timeField");
+    field->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_F);
+    require(!following(), "Follow shortcut consumed text field input.");
+    field->setProperty("text", "00:00:00.500");
+    QTest::keyClick(window, Qt::Key_Return);
+    require(!field->hasActiveFocus() && preview.position() > 0 && preview.position() <= .5,
+            "The time field failed to seek or release focus.");
+    ready();
+    require(!preview.seekText("00:garbage") && preview.seekText("0.5"), "Time parsing accepted an invalid entry or rejected seconds.");
+    ready();
+
+    const auto wheelFraction = timeline->mapFromScene(point(.3, 10)).x() / timeline->width();
+    const auto anchor = number("viewStart") + wheelFraction * number("visibleDuration");
+    wheel({0, 120}, Qt::ControlModifier);
+    require(number("visibleDuration") < duration && near(anchor, number("viewStart") + wheelFraction * number("visibleDuration")),
+            "Ctrl+wheel failed to zoom around the pointer.");
+    const auto wheelDuration = number("visibleDuration");
+    QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
+    require(near(number("visibleDuration"), wheelDuration / 2), "Ctrl+= failed to zoom in.");
+    QTest::keyClick(window, Qt::Key_F);
+    QTest::keyClick(window, Qt::Key_End);
+    require(following() && near(number("viewStart"), duration - number("visibleDuration") / 2),
+            "Follow or End failed to center the playhead.");
+    wheel({120, 0}, Qt::NoModifier);
+    require(!following() && number("viewStart") <= duration - number("visibleDuration") + 1e-6,
+            "Horizontal panning did not release Follow and clamp the view.");
+    const double beforeScrollbar = number("viewStart");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point(.04, item("timelineScrollBar")->y() + 6));
+    require(number("viewStart") < beforeScrollbar, "The timeline scrollbar did not pan.");
+    QTest::keyClick(window, Qt::Key_Z);
+    require(number("visibleDuration") < duration, "Fit did not zoom to the selected clip.");
+    ready();
+
+    preview.selectClips({}, 0);
+    QTest::keyClick(window, Qt::Key_Z);
+    require(near(number("visibleDuration"), duration), "Fit without a selection did not restore the full timeline.");
+    preview.unlinkAudio();
+    ready();
+    dragBox(.03, .97);
+    require(preview.selectionCount() == 4 && near(preview.selectedLength(), duration),
+            "The rectangle missed a lane or counted overlapping lane time twice.");
+    dragBox(.03, cut / duration * .9, Qt::ControlModifier);
+    require(preview.selectionCount() == 2 && near(preview.selectedLength(), duration - cut),
+            "Ctrl rectangle did not toggle against the original selection.");
+
+    QTest::keyClick(window, Qt::Key_Z);
+    // Pan toward the start while a ruler drag is held at the left edge.
+    const auto beforeDrag = number("viewStart");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, point(.3, 10));
+    QTest::mouseMove(window, point(.005, 10));
+    QTest::qWait(160);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point(.005, 10));
+    require(number("viewStart") < beforeDrag, "A ruler drag at the viewport edge did not scroll.");
+    require(window->grabWindow().save(folder + "/timeline.png"), "Could not save the navigation screenshot.");
 }
 void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& files, const QString& folder) {
     const auto require = [](bool condition, const char* message) {
@@ -154,10 +264,18 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     require(clip,"Cannot find the clip for Ctrl-drag.");
     const auto point = clip->mapToScene(QPointF(clip->width()/2,clip->height()/2));
     const auto destination = point+QPointF(clip->width(),0);
-    QTest::mousePress(window,Qt::LeftButton,Qt::ControlModifier,point.toPoint());
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point.toPoint());
     QTest::mouseMove(window,destination.toPoint());
+    require(window->cursor().shape() == Qt::ClosedHandCursor,"Move cursor disappeared outside the original clip.");
+    QTest::keyPress(window,Qt::Key_Control);
+    require(window->cursor().shape() == Qt::DragCopyCursor,"Pressing Ctrl mid-drag did not show the copy cursor.");
+    QTest::keyRelease(window,Qt::Key_Control);
+    require(window->cursor().shape() == Qt::ClosedHandCursor,"Releasing Ctrl mid-drag did not restore the move cursor.");
+    QTest::keyPress(window,Qt::Key_Control);
     QTest::mouseRelease(window,Qt::LeftButton,Qt::ControlModifier,destination.toPoint());
+    QTest::keyRelease(window,Qt::Key_Control);
     ready();
+    require(window->cursor().shape() != Qt::DragCopyCursor,"The copy cursor remained after release.");
     require(preview.clips().size() == 2 && preview.selectedFades().value("customName").toString() == "ad" &&
         preview.clips().first().toMap().value("start").toDouble() == .375,"Ctrl-drag did not copy the clip.");
     for (int i = 0; i < 3; ++i) {
@@ -374,6 +492,7 @@ int main(int argc, char** argv) {
         parser.addOption({"crossfade-smoke","Exercise two-source import, overlap drag and export."});
         parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
         parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
+        parser.addOption({"navigation-smoke","Exercise timeline navigation and selection with one local video."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
@@ -381,23 +500,31 @@ int main(int argc, char** argv) {
         if (parser.isSet("edit-probe"))return editingProbe(parser.value("edit-probe"),parser.value("script"),parser.value("output"));
         const auto files = parser.positionalArguments();
         const auto projectOutput = QFileInfo(parser.value("output")).absoluteFilePath();
-        if (parser.isSet("project-smoke")) {
+        if (parser.isSet("project-smoke") || parser.isSet("navigation-smoke")) {
             if (parser.value("output").isEmpty() || QFileInfo::exists(projectOutput) || !QDir().mkpath(projectOutput))
-                throw std::runtime_error("Project smoke requires a new --output directory.");
+                throw std::runtime_error("Smoke requires a new --output directory.");
             QSettings::setDefaultFormat(QSettings::IniFormat);
             QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,projectOutput);
         }
         auto* provider = new FrameProvider;
         Preview preview(provider,parser.isSet("muted"),
-            parser.isSet("project-smoke") ? projectOutput+"/source-index" : project::indexCacheDirectory());
+            parser.isSet("project-smoke") || parser.isSet("navigation-smoke")
+                ? projectOutput+"/source-index" : project::indexCacheDirectory());
         QQmlApplicationEngine engine;
         engine.addImageProvider("frames",provider);
         engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)},{"buildLabel",BUILD_LABEL}});
         engine.load(QUrl("qrc:/qml/Main.qml"));
         if (engine.rootObjects().isEmpty()) throw std::runtime_error("QML startup failed.");
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
-        FrameKeys frameKeys(window,&preview);app.installEventFilter(&frameKeys);
+        EditorKeys editorKeys(window,&preview);app.installEventFilter(&editorKeys);
         QObject::connect(&app,&QCoreApplication::aboutToQuit,&preview,&Preview::close);
+        if (parser.isSet("navigation-smoke")) {
+            if (files.size() != 1) throw std::runtime_error("Navigation smoke requires one local video with audio.");
+            QTest::qWait(150);
+            navigationSmoke(preview, window, files.front(), projectOutput);
+            std::cout << "Navigation smoke passed.\n";
+            return 0;
+        }
         if (parser.isSet("project-smoke")) {
             QTest::qWait(150);
             projectSmoke(preview,window,files,projectOutput);

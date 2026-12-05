@@ -57,6 +57,8 @@ class Preview final : public QObject {
     Q_PROPERTY(bool canJoin READ canJoin NOTIFY editChanged)
     Q_PROPERTY(QVariantMap selectedFades READ selectedFades NOTIFY editChanged)
     Q_PROPERTY(int selectionCount READ selectionCount NOTIFY editChanged)
+    Q_PROPERTY(double selectedLength READ selectedLength NOTIFY editChanged)
+    Q_PROPERTY(QVariantMap selectionRange READ selectionRange NOTIFY editChanged)
     Q_PROPERTY(bool exporting READ isExporting NOTIFY exportChanged)
     Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
     Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
@@ -98,6 +100,8 @@ public:
     bool canUndo() const { return timeline_&&timeline_->canUndo(); }
     bool canRedo() const { return timeline_&&timeline_->canRedo(); }
     int selectionCount() const { return timeline_?int(timeline_->state().selected.size()):0; }
+    double selectedLength() const { return timeline_ ? timeline_->selectedLength() : 0.; }
+    QVariantMap selectionRange() const;
     bool canJoin() const { return timeline_ && timeline_->canJoin(); }
     QVariantMap selectedFades() const;
     bool isExporting() const {return exporting_;}
@@ -128,12 +132,15 @@ public:
     Q_INVOKABLE void removeSource(int source);
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void seek(double position);
+    Q_INVOKABLE bool seekText(const QString& text);
+    Q_INVOKABLE void jumpBoundary(int direction);
     Q_INVOKABLE void step(int direction);
     Q_INVOKABLE void cut();
     Q_INVOKABLE void joinSelected();
     Q_INVOKABLE void unlinkAudio();
     Q_INVOKABLE void setSelectedFade(const QString& clipId, bool video, bool fadeIn, double seconds);
     Q_INVOKABLE void selectClip(int index,bool toggle=false,bool extend=false,int lane=0);
+    Q_INVOKABLE void selectClips(const QVariantList& ids, int lane);
     Q_INVOKABLE QVariantMap trimTarget(int index, bool left, double position, int lane=0) const;
     Q_INVOKABLE void trimClip(int index, bool left, double position, int lane=0);
     Q_INVOKABLE void moveClip(int index, double position, int lane=0);
@@ -155,6 +162,7 @@ Q_SIGNALS:
     void editChanged();
     void exportChanged();
     void sourcesChanged();
+    void timelineViewReset();
     void projectChanged();
     void projectError(const QString& message);
 private:

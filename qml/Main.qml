@@ -7,6 +7,8 @@ ApplicationWindow {
     id: root
     required property var preview
     required property string buildLabel
+    signal dragControlChanged(bool pressed)
+    onDragControlChanged: pressed => editTimeline.updateDragControl(pressed)
     property bool dark: false
     readonly property alias uiTheme: theme
     property bool allowClose: false
@@ -16,7 +18,7 @@ ApplicationWindow {
     readonly property bool fileDialogsClosed: !preview.openingProject && !picker.visible
         && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
         && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible && !spaceDialog.visible
-    readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing
+    readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing && !timeField.activeFocus
     readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
     Theme { id: theme; dark: root.dark }
     visible: true
@@ -25,6 +27,14 @@ ApplicationWindow {
     title: "Splicelet C++ — " + preview.projectName + (preview.dirty ? " *" : "")
     font.family: "Segoe UI"
     color: theme.window
+    MouseArea {
+        anchors.fill: parent
+        z: 100
+        visible: editTimeline.clipDragging
+        acceptedButtons: Qt.NoButton
+        hoverEnabled: true
+        cursorShape: editTimeline.copyingClip ? Qt.DragCopyCursor : Qt.ClosedHandCursor
+    }
     palette.window: theme.surface
     palette.windowText: theme.text
     palette.text: theme.text
@@ -200,6 +210,21 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: unlinkAudioAction }
         }
+        Menu {
+            id: viewMenu
+            title: "View"
+            Action {
+                text: "Follow"
+                checkable: true
+                checked: editTimeline.followEnabled
+                enabled: preview.hasClips
+                onTriggered: editTimeline.followEnabled = checked
+            }
+            MenuSeparator {}
+            Action { text: "Zoom in"; enabled: preview.hasClips; onTriggered: editTimeline.zoom(2, editTimeline.width / 2) }
+            Action { text: "Zoom out"; enabled: preview.hasClips; onTriggered: editTimeline.zoom(.5, editTimeline.width / 2) }
+            Action { text: "Fit selection or project"; enabled: preview.hasClips; onTriggered: editTimeline.fitSelection() }
+        }
     }
     Shortcut { sequence: "Ctrl+I"; enabled:root.transportKeysEnabled&&!preview.exporting;onActivated: root.choose() }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
@@ -207,8 +232,14 @@ ApplicationWindow {
     Shortcut { sequence: "Left"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position-5) }
     Shortcut { sequence: "Right"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.position+5) }
     Shortcut { sequence: "Ctrl+Y"; enabled: root.transportKeysEnabled&&preview.canRedo; onActivated: preview.redo() }
-    Shortcut { sequence: "Home"; enabled: root.transportKeysEnabled; onActivated: preview.seek(0) }
-    Shortcut { sequence: "End"; enabled: root.transportKeysEnabled; onActivated: preview.seek(preview.duration) }
+    Shortcut { sequence: "Home"; enabled: root.transportKeysEnabled; onActivated: { preview.seek(0); editTimeline.centerPlayhead() } }
+    Shortcut { sequence: "End"; enabled: root.transportKeysEnabled; onActivated: { preview.seek(preview.duration); editTimeline.centerPlayhead() } }
+    Shortcut { sequence: "Ctrl+Left"; enabled: root.transportKeysEnabled; onActivated: preview.jumpBoundary(-1) }
+    Shortcut { sequence: "Ctrl+Right"; enabled: root.transportKeysEnabled; onActivated: preview.jumpBoundary(1) }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: root.transportKeysEnabled; onActivated: editTimeline.zoom(2, editTimeline.width / 2) }
+    Shortcut { sequence: "Ctrl+-"; enabled: root.transportKeysEnabled; onActivated: editTimeline.zoom(.5, editTimeline.width / 2) }
+    Shortcut { sequence: "Z"; enabled: root.transportKeysEnabled && preview.hasClips; onActivated: editTimeline.fitSelection() }
+    Shortcut { sequence: "F"; enabled: root.transportKeysEnabled && preview.hasClips; onActivated: editTimeline.followEnabled = !editTimeline.followEnabled }
     FileDialog {
         id: picker
         title: "Import sources"
@@ -412,23 +443,68 @@ ApplicationWindow {
         }
         RowLayout {
             Layout.fillWidth: true; spacing: 8
-            ActionButton { text: "|<"; enabled: preview.loaded && !preview.busy; onClicked: preview.seek(0); Accessible.name: "Go to beginning" }
+            ActionButton {
+                text: "|<"
+                enabled: preview.loaded && !preview.busy
+                onClicked: { preview.seek(0); editTimeline.centerPlayhead() }
+                Accessible.name: "Go to beginning"
+            }
             ActionButton { text: "<"; enabled: preview.loaded && !preview.busy; onClicked: preview.step(-1); Accessible.name: "Previous frame" }
             ActionButton { text: preview.playing ? "Pause" : "Play"; enabled: preview.hasClips && !preview.importing; onClicked: preview.toggle() }
             ActionButton { text: ">"; enabled: preview.loaded && !preview.busy; onClicked: preview.step(1); Accessible.name: "Next frame" }
-            Label { text: preview.formatTime(preview.position).slice(3) + " / " + preview.formatTime(preview.duration).slice(3); font.family: "Consolas"; color: root.ink }
+            TextField {
+                id: timeField
+                objectName: "timeField"
+                Layout.preferredWidth: 112
+                enabled: preview.hasClips && !preview.importing
+                font.family: "Consolas"
+                selectByMouse: true
+                Accessible.name: "Playhead time"
+                onAccepted: { preview.seekText(text); focus = false }
+                Keys.onEscapePressed: focus = false
+                Binding {
+                    target: timeField; property: "text"; value: preview.formatTime(preview.position)
+                    when: !timeField.activeFocus
+                    restoreMode: Binding.RestoreNone
+                }
+            }
+            Label { text: "/ " + preview.formatTime(preview.duration); font.family: "Consolas"; color: root.ink }
             Item { Layout.fillWidth: true }
             Label { text: "Volume"; color: root.mutedInk }
             Slider { from: 0; to: 1; value: preview.volume; Layout.preferredWidth: 110; onMoved: preview.volume = value }
         }
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 145
+            Layout.fillWidth: true; Layout.preferredHeight: 164
             color: theme.surface; radius: 10; border.color: theme.border
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 14; spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
                     Label { text: "Timeline"; color: root.ink; font.bold: true }
+                    ActionButton {
+                        text: "−"
+                        enabled: preview.hasClips
+                        focusPolicy: Qt.NoFocus
+                        onClicked: editTimeline.zoom(.5, editTimeline.width / 2)
+                        Accessible.name: "Zoom out"
+                        ToolTip.text: "Zoom out · Ctrl+-"
+                        ToolTip.visible: hovered
+                    }
+                    ActionButton {
+                        text: "+"
+                        enabled: preview.hasClips
+                        focusPolicy: Qt.NoFocus
+                        onClicked: editTimeline.zoom(2, editTimeline.width / 2)
+                        Accessible.name: "Zoom in"
+                        ToolTip.text: "Zoom in · Ctrl++"
+                        ToolTip.visible: hovered
+                    }
+                    Label {
+                        objectName: "selectedLengthLabel"
+                        visible: preview.selectionCount > 0
+                        text: visible ? "Selected length " + preview.formatTime(preview.selectedLength) : ""
+                        color: root.mutedInk; font.pixelSize: 11
+                    }
                     Item { Layout.fillWidth: true }
                     Label { text: preview.lanesLinked ? "Linked audio/video" : "Independent audio/video"; color: root.mutedInk; font.pixelSize: 11 }
                 }
@@ -438,7 +514,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     preview: root.preview
                     theme: root.uiTheme
-                    onEditingRequested: properties.finishName()
+                    onEditingRequested: { properties.finishName(); timeField.focus = false }
                 }
             }
         }

@@ -323,6 +323,7 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             request(0,false);
             rememberProject(QUrl::fromLocalFile(path));
             status_ = "Opened project: " + QFileInfo(path).fileName();
+            Q_EMIT timelineViewReset();
             Q_EMIT sourcesChanged();
             Q_EMIT editChanged();
             Q_EMIT changed();
@@ -387,6 +388,7 @@ void Preview::runImport(std::stop_token stop) {
                     importMs_ = double(ms); progress_ = 1;
                     if (first || !sink_ || hadAudio != hasAudio()) setupSink();
                     request(position_,playing_);
+                    Q_EMIT timelineViewReset();
                 } catch (const std::exception& error) {
                     importErrors_.append("Import failed for " + name + ": " + QString::fromUtf8(error.what()));
                 }
@@ -508,9 +510,36 @@ void Preview::step(int direction) {
     if (!source_ || importing_) return;
     request(timeline_->step(position_,direction),false);
 }
+bool Preview::seekText(const QString& text) {
+    if (!timeline_ || importing_) return false;
+    const auto parts = text.trimmed().split(':');
+    double seconds = 0;
+    bool valid = parts.size() <= 3;
+    for (const auto& part : parts) {
+        bool converted = false;
+        seconds = seconds * 60 + part.toDouble(&converted);
+        valid = valid && converted;
+    }
+    if (valid && std::isfinite(seconds) && seconds >= 0 && seconds <= duration()) {
+        seek(seconds);
+        return true;
+    }
+    status_ = "Invalid time. Use hh:mm:ss.mmm or seconds with a decimal point.";
+    Q_EMIT changed();
+    return false;
+}
+void Preview::jumpBoundary(int direction) {
+    if (!timeline_ || importing_ || direction == 0) return;
+    const double target = timeline_->boundary(position_, direction > 0 ? 1 : -1);
+    if (target != position_) request(target, playing_ && target < duration());
+}
+QVariantMap Preview::selectionRange() const {
+    const auto range = timeline_ ? timeline_->selectionWindow() : std::nullopt;
+    return {{"start", range ? range->first : 0.}, {"end", range ? range->second : duration()}};
+}
 QVariantList Preview::clipItems(edit::Lane lane) const {
     QVariantList result;if(!timeline_)return result;
-    for(const auto& c:timeline_->state().forLane(lane))result.append(QVariantMap{{"id",QVariant::fromValue<qulonglong>(c.id)},
+    for(const auto& c:timeline_->state().forLane(lane))result.append(QVariantMap{{"id",QString::number(c.id)},
         {"start",c.start.seconds()},{"end",timeline_->end(c).seconds()},{"selected",timeline_->state().selected.contains(c.id)},
         {"name",clipName(c)}});
     return result;
@@ -603,6 +632,13 @@ void Preview::selectClip(int index,bool toggle,bool extend,int lane) {
         timeline_->select(size_t(index),toggle,extend,track(lane));
         Q_EMIT editChanged();
     }
+}
+void Preview::selectClips(const QVariantList& ids, int lane) {
+    if (!timeline_ || importing_) return;
+    std::set<uint64_t> selected;
+    for (const auto& id : ids) selected.insert(id.toULongLong());
+    timeline_->selectClips(selected, track(lane));
+    Q_EMIT editChanged();
 }
 QVariantMap Preview::trimTarget(int index, bool left, double position, int lane) const {
     if (!timeline_ || importing_ || index < 0) return {};

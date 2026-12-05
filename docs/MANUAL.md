@@ -59,8 +59,10 @@ last saved timeline and source library. Export produces a rendered MP4.
 | Play/pause | Space or Play/Pause |
 | Previous/next frame; pause | `<` / `>` or transport arrow buttons |
 | Seek five seconds backward/forward | Left / Right |
-| Start/end of source | Home/End or the beginning button |
-| Seek | Click or drag on the ruler |
+| Previous/next boundary on the active lane | Ctrl+Left / Ctrl+Right |
+| Start/end of project | Home / End, or the beginning button for the start |
+| Seek | Click or drag horizontally on the ruler, or double-click a clip body |
+| Seek to a time | Enter seconds or `hh:mm:ss.mmm` in the time field |
 | Listening volume | Volume slider, 0–100% |
 | Appearance | Light/Dark button |
 | Build version | About |
@@ -70,11 +72,31 @@ frame steps follow decoded block anchors. Audio plays as stereo at 48 kHz when a
 device is available. `-Muted` disables device output and uses a wall clock. Pause
 and seek restart decoding; changing the source never writes to the original file.
 
+## Timeline view
+
+| Action | Control |
+|---|---|
+| Zoom around the pointer | Ctrl+wheel |
+| Zoom around the viewport center | Ctrl++ / Ctrl+-, Ctrl+=, or the timeline zoom buttons |
+| Fit the selection, or the full project when nothing is selected | Z |
+| Pan | Mouse wheel, two-finger scrolling, or the horizontal scrollbar |
+| Keep the playhead centered while zoomed | F or **View > Follow** |
+
+Drag near a viewport edge to scroll while moving or trimming a clip, scrubbing,
+or drawing a selection rectangle. Follow centers the playhead even near the
+project edges and highlights it in orange. Home and End also center it when
+zoomed. Manual panning and pressing the ruler or a clip turn Follow off.
+Importing media or opening a project resets the timeline view.
+
 ## Selection and editing
 
 Audio and video start linked, so timeline edits affect both lanes. Click either
 lane's clip to select without moving the playhead; Ctrl+click toggles clips and Shift+click selects a range.
-Ctrl+Shift+click adds a range. Click or drag the ruler to seek.
+Ctrl+Shift+click adds a range. Drag down from the ruler to select all clips
+touched by the rectangle, across both lanes when unlinked. Hold **Ctrl** to
+toggle the touched clips against the selection at the start of the drag.
+**Selected length** shows the occupied time of the selection. It excludes gaps
+and counts overlaps and linked pairs once.
 
 - **C**, or **Edit > Split**, divides before the current source frame/block.
   It becomes the first of the right clip, which is selected. Boundaries and

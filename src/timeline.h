@@ -101,6 +101,7 @@ public:
     std::vector<Part> parts(Lane lane = Lane::Video) const;
     std::vector<std::pair<Time,Time>> gaps(Lane lane = Lane::Video) const;
     void select(size_t index, bool toggle = false, bool extend = false, Lane lane = Lane::Video);
+    void selectClips(const std::set<uint64_t>& ids, Lane lane);
     bool split(double position);
     bool canJoin() const;
     bool join();
@@ -118,6 +119,8 @@ public:
     void markSaved();
     double snap(double position) const;
     double step(double position, int direction) const;
+    double boundary(double position, int direction) const;
+    double selectedLength() const;
     std::optional<std::pair<double,double>> selectionWindow() const;
 private:
     static void assignIds(Clip&, uint64_t& nextId);

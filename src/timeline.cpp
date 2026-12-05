@@ -457,6 +457,22 @@ void Model::select(size_t index,bool toggle,bool extend,Lane lane) {
         return state_.selected.contains(clip.id);
     })) state_.active = lane == Lane::Video ? Lane::Audio : Lane::Video;
 }
+void Model::selectClips(const std::set<uint64_t>& ids, Lane lane) {
+    state_.selected.clear();
+    state_.active = lane;
+    for (auto side : {Lane::Video, Lane::Audio}) {
+        if (side == Lane::Audio && state_.linked()) break;
+        auto& anchor = state_.anchorFor(side);
+        anchor.reset();
+        for (const auto& clip : state_.forLane(side)) {
+            if (!ids.contains(clip.id)) continue;
+            state_.selected.insert(clip.id);
+            if (!anchor) anchor = clip.id;
+        }
+    }
+    if (!state_.linked() && !state_.anchorFor(lane) && !state_.selected.empty())
+        state_.active = lane == Lane::Video ? Lane::Audio : Lane::Video;
+}
 const Clip* Model::singleSelection() const {
     if (state_.selected.size() != 1) return nullptr;
     const auto& clips = state_.forLane(state_.active);
@@ -848,6 +864,36 @@ double Model::step(double position,int direction) const {
     }
     if(candidate)return *candidate;
     return direction>0?step(state_.extent.seconds(),-1):0.;
+}
+double Model::boundary(double position, int direction) const {
+    constexpr double tolerance = 1e-6;
+    auto target = direction > 0 ? state_.extent.seconds() : 0.;
+    if ((target - position) * direction <= tolerance) return position;
+    for (const auto& clip : state_.forLane(state_.active)) {
+        for (auto edge : {clip.start.seconds(), end(clip).seconds()}) {
+            if ((edge - position) * direction > tolerance && (target - edge) * direction > 0)
+                target = edge;
+        }
+    }
+    return target;
+}
+double Model::selectedLength() const {
+    std::vector<std::pair<Time, Time>> intervals;
+    for (auto lane : {Lane::Video, Lane::Audio}) {
+        if (lane == Lane::Audio && state_.linked()) break;
+        for (const auto& clip : state_.forLane(lane))
+            if (state_.selected.contains(clip.id)) intervals.emplace_back(clip.start, end(clip));
+    }
+    std::sort(intervals.begin(), intervals.end());
+    double length = 0;
+    Time edge;
+    for (auto [start, finish] : intervals) {
+        if (edge < finish) {
+            length += finish.seconds() - std::max(start, edge).seconds();
+            edge = finish;
+        }
+    }
+    return length;
 }
 std::optional<std::pair<double,double>> Model::selectionWindow() const {
     std::optional<std::pair<double,double>> result;

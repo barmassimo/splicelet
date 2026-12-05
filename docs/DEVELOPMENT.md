@@ -84,6 +84,20 @@ exercises scope options, exports the montage and cancels the unsaved-close dialo
 in the comparison folder's `gui/` subdirectory. Native save-dialog interaction and
 subjective listening still need manual verification.
 
+Run the focused timeline navigation smoke with a short local video with audio
+that is at least two seconds long:
+
+```powershell
+. .\scripts\runtime.ps1
+$navigationOutput = Join-Path $SpliceletCppRoot ('artifacts/navigation-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet-cpp.exe --navigation-smoke --muted --output $navigationOutput '<local video>'
+```
+
+It exercises boundary shortcuts, time entry and focus, wheel zoom and pan,
+Follow, Fit, the scrollbar, rectangle selection across independent lanes,
+selected length and edge scrolling in the QML window. The output folder holds
+an isolated cache and the timeline screenshot.
+
 `scripts/verify_join.py` adds `artifacts/join-tests-*` evidence. It compares preview
 RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade
 across a seam, an external crossfade through an internal one, partial export,
@@ -139,6 +153,8 @@ tracking, shortcuts, unsaved prompts, and opening cancellation. It compares
 cached and freshly inspected indexes and exact source grids, then checks reuse
 and rebuilding an invalid entry during project open. It also exercises clip
 name focus and persistence, D, Ctrl-drag, and the leading/trailing space dialog.
+The Ctrl-drag check presses and releases Ctrl while the pointer is stationary
+outside the original clip and verifies the move and copy cursors.
 The native self-test checks adjacent and mixed-lane duplication, compound IDs
 and Undo. The project smoke also checks
 that a Python project, a malformed timeline and a missing source leave the

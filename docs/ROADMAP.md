@@ -21,9 +21,10 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
      cached indexes and exact source edges with fresh inspection.
 3. **Editing commands — implemented.** Duplicate with D or Ctrl-drag, edit
    clip names in Properties, and add space at the start or end of the project.
-4. **Timeline navigation and selection.** Add zoom and fit, panning and
-   scrolling during drags, Follow, boundary jumps, a time field, rectangle
-   selection and selected duration.
+4. **Timeline navigation and selection — implemented.** Zoom and fit, panning
+   and scrolling during drags, Follow, active-lane boundary jumps, time entry,
+   rectangle selection and selected length. See the [focused timeline
+   navigation smoke](DEVELOPMENT.md#checks).
 5. **Waveforms and thumbnails.** Start with source waveforms, then add sparse
    thumbnails. Generate previews in the background with a cache and render
    them for the visible timeline range. Preserve vertical waveform zoom.
