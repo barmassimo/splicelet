@@ -6,7 +6,16 @@ if ($ReferenceRoot) {
     $ReferenceRoot = (Resolve-Path -LiteralPath $ReferenceRoot).Path
     $DependencyPrefix = Join-Path $ReferenceRoot '.envs\video-tech\Library'
 }
-if (-not $DependencyPrefix) { $DependencyPrefix = Join-Path $SpliceletCppRoot 'artifacts\sdk\Library' }
+if (-not $DependencyPrefix) {
+    $sdk = Join-Path $SpliceletCppRoot 'artifacts\conda\splicelet-cpp'
+    $lock = Join-Path $PSScriptRoot 'sdk-win-64.lock'
+    $state = Join-Path $sdk 'conda-meta\splicelet-sdk-lock.sha256'
+    if (-not (Test-Path -LiteralPath $state -PathType Leaf) -or
+        (Get-Content -LiteralPath $state -Raw).Trim() -ne (Get-FileHash -LiteralPath $lock).Hash) {
+        throw 'Set up the local SDK first: powershell -NoProfile -File scripts/prepare-sdk.ps1'
+    }
+    $DependencyPrefix = Join-Path $sdk 'Library'
+}
 foreach ($required in 'lib\avformat.lib', 'bin\Qt6Core.dll', 'bin\ffmpeg.exe') {
     if (-not (Test-Path -LiteralPath (Join-Path $DependencyPrefix $required) -PathType Leaf)) {
         throw "The Qt/FFmpeg SDK is incomplete at '$DependencyPrefix'. See docs/DEVELOPMENT.md."

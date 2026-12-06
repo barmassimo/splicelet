@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Build and launch from a local native SDK. Create a portable Windows x64
-  folder with the Qt and FFmpeg runtimes using `scripts/package-portable.ps1`.
+- Provision the native SDK in the C++ checkout from a conda-forge lock with
+  SHA-256 hashes. Use the local SDK to build and launch the app and assemble
+  the portable Windows x64 folder with its Qt and FFmpeg runtimes.
 
 ### Added
 

@@ -13,9 +13,11 @@
   from the Python reference.
 - Read the relevant sections of [Architecture](docs/ARCHITECTURE.md) before
   changing component boundaries or media timing.
-- Use the existing reference checkout's dependencies and Visual Studio tools.
-  Do not install globally or modify base Conda. Downloads require official
-  SHA-256 verification.
+- Use the project-local Conda SDK and the existing Visual Studio tools.
+  Do not install globally or modify base Conda. Downloads require verification
+  against official SHA-256 hashes. For conda-forge packages, Conda's own check
+  against the expected SHA-256 in the project lock satisfies this requirement
+  without a separate checksum pass.
 - Keep generated files, logs, fixtures and builds under artifacts/.
   Preserve original media.
 - Keep executables, DLLs and environments out of Git and public downloads.

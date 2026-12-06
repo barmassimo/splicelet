@@ -4,22 +4,28 @@
 
 - Windows x64 and PowerShell.
 - Visual Studio Community 2026 with x64 C++ tools and its bundled CMake tools.
-- A Qt 6/FFmpeg x64 SDK with the `video-tech/Library` layout and the FFmpeg
-  encoders used by export. Packaging also uses the SDK's Qt deployment tools.
-  The scripts default to `artifacts/sdk/Library`.
+- An existing Conda 24.9.0 or later installation and access to conda-forge
+  for the one-time SDK setup. A pre-existing compatible SDK also works.
 
-To initialize that SDK once using the existing native dependencies, run the
-following from the C++ project root:
+Initialize the SDK from the C++ project root.
 
 ```powershell
-powershell -NoProfile -File scripts/prepare-sdk.ps1 -SourcePrefix '../splicelet/.envs/video-tech/Library'
+powershell -NoProfile -File scripts/prepare-sdk.ps1
 ```
 
-The setup copies native dependencies into the C++ workspace and makes the Qt
-configuration relative to that SDK. It requires no downloads, installation or
-Python interpreter. You can also pass an existing compatible SDK using
-`-DependencyPrefix` on build, launch and packaging. To refresh the local SDK,
-move the old `artifacts/sdk` aside before running the setup again.
+Conda downloads Qt, FFmpeg and their dependencies from the explicit Windows x64
+[lock](../scripts/sdk-win-64.lock) and verifies the SHA-256 recorded for each
+archive. Setup creates `artifacts/conda/splicelet-cpp`, uses
+`artifacts/conda/pkgs` as its package cache and configures the Qt deployment
+tools within that environment. Build, launch and packaging use its `Library`
+directory directly, without activating Conda or checking out Splicelet Python.
+
+If Conda is installed in a custom location, pass `-CondaPython` with the path
+to `python.exe` in its base installation. Setup reuses an environment prepared
+for the current lock. If setup reports an incomplete or outdated environment,
+move `artifacts/conda/splicelet-cpp` aside before rerunning it. To use an existing
+SDK with the same Qt/FFmpeg layout, pass `-DependencyPrefix` with its `Library`
+directory to build, launch and packaging.
 
 Double-click [Build Splicelet Cpp.cmd](../Build%20Splicelet%20Cpp.cmd) to update
 the executable used by `Launch Splicelet Cpp.cmd`. Close the application before
@@ -53,11 +59,11 @@ powershell -NoProfile -File scripts/package-portable.ps1
 ```
 
 The script builds Release and assembles a new folder under `artifacts/portable/`
-with the application, Qt libraries, QML imports and plugins, FFmpeg and its
-DLLs, and the x64 Visual C++ runtime from Visual Studio. Copy the complete
-folder and run `splicelet-cpp.exe` directly on Windows x64. Keep the executable
-together with its files and subfolders. Projects still link to media at its
-saved path, and preferences and caches use their usual Windows locations.
+with the application, Qt libraries, QML imports and plugins, and FFmpeg and its
+DLLs from the SDK. It adds the x64 Visual C++ runtime from Visual Studio. Copy
+the complete folder and run `splicelet-cpp.exe` directly on Windows x64.
+Projects still link to media at its saved path, and preferences and caches use
+their usual Windows locations.
 
 The generated folder is for local use. See [distribution limits](#limits-and-distribution)
 before publishing binaries.
@@ -71,8 +77,15 @@ before the first block is consumed, including when its clip is several seconds
 away; also verify overlap/cut/gap PCM and cancellation. Numerical PCM and muted
 device checks do not replace physical-device listening.
 
-The comparison scripts use the Python reference checkout. They default to
-`../splicelet` and accept `-ReferenceRoot` on the suite launcher.
+For a native self-test with the C++ SDK:
+
+```powershell
+. .\scripts\runtime.ps1
+& .\artifacts\build\Release\splicelet-cpp.exe --self-test
+```
+
+The optional comparison scripts use the Python reference checkout. They
+default to `../splicelet` and accept `-ReferenceRoot` on the suite launcher.
 
 ```powershell
 powershell -NoProfile -File scripts/run-tests.ps1

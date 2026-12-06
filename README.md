@@ -9,9 +9,10 @@ editor remains the reference application.
 
 ## Build and launch
 
-Requires Visual Studio Community 2026 with x64 C++ and CMake tools and a local
-Qt/FFmpeg SDK. See [SDK setup](docs/DEVELOPMENT.md#local-requirements).
-C++ build and launch use the local SDK without a Splicelet Python checkout.
+Requires Visual Studio Community 2026 with x64 C++ and CMake tools. The one-time
+[SDK setup](docs/DEVELOPMENT.md#local-requirements) uses an existing Conda
+installation to create the project-local Qt/FFmpeg environment. Setup, build,
+launch and portable packaging work with the C++ checkout alone.
 
 Double-click [Build Splicelet Cpp.cmd](Build%20Splicelet%20Cpp.cmd) to build the
 local executable, then double-click `Launch Splicelet Cpp.cmd` to open it. Close
@@ -20,6 +21,7 @@ Splicelet before rebuilding.
 From this directory in PowerShell:
 
 ```powershell
+powershell -NoProfile -File scripts/prepare-sdk.ps1
 powershell -NoProfile -File scripts/build.ps1
 & '.\Launch Splicelet Cpp.cmd'
 ```

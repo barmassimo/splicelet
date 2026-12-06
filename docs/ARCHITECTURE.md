@@ -219,5 +219,6 @@ The build reads the local `VERSION` file, which records the version from the
 reference application. CMake captures Git identity only if the C++ project has
 its own repository metadata. The executable embeds its version label and the
 icon rendered from the SVG by a native Qt build tool. The development launcher
-uses the local SDK. The portable folder resolves Qt plugins and QML imports
-relative to the executable through `qt.conf`.
+uses the local Conda SDK. Packaging gathers the application dependencies from
+that SDK, and the portable folder resolves Qt plugins and QML imports relative
+to the executable through `qt.conf`.
