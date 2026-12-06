@@ -217,10 +217,14 @@ The progress bar, percentage and **Cancel** button appear below the timeline. La
 affect an export already started. Closing during export asks for confirmation
 and cancels the worker. Cancelling either export dialog creates no export.
 
-## Limits
+## Running the portable build
 
-Use the existing launcher;
-a standalone portable distribution is not part of this tranche.
+Open `splicelet-cpp.exe` from the generated [portable folder](DEVELOPMENT.md#portable-packaging).
+Keep the complete folder together when moving it. Preferences and caches use
+the usual Windows locations. Bring the media files separately when moving a
+project, and keep them at their saved paths.
+
+## Limits
 
 Use Windows audio settings to select the output device before importing. If an
 audio device fails, playback stops with a status message; reimport to reconnect.

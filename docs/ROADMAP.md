@@ -44,6 +44,9 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    the side panel, timeline, transport, status, recent-project entries, About
    dialog and export scope descriptions and filenames. The C++ editor exposes
    Split from the Edit menu, the scissors button and the S shortcut.
+9. **Standalone C++ build and portable folder — implemented.** Build and launch
+   use a local native SDK. The [packaging script](DEVELOPMENT.md#portable-packaging)
+   creates a Windows x64 folder with its runtime dependencies for local use.
 
 The C++ port uses a light theme. Python project file compatibility is outside
 the scope of the port. The C++ menu stays visible in the editor window.

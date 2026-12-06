@@ -160,7 +160,8 @@ An immutable export specification freezes the source catalog, both lane mappings
 shared duration, window and audio normalization options.
 Later edits cannot change a running export. A worker prepares stereo 48 kHz float
 PCM, then uses QProcess with an argument list, no shell and no extra console.
-The launcher supplies the explicit FFmpeg path; system PATH is not searched.
+Export uses the `ffmpeg.exe` next to the portable application. The development
+launcher supplies the path through `SPLICELET_FFMPEG`.
 
 Video graphs use source-PTS trims, timestamp offsets, bounded input seeking,
 fit geometry, gaps, interleaving and final windowing. The same RGB compositor
@@ -194,8 +195,9 @@ transport/edit shortcuts. Full screen moves the fitted preview into the full
 window and restores the normal or maximized layout on exit. Help lists the
 current shortcuts. Vertical waveform zoom is stored with the project.
 
-The build reads the application version from the reference checkout. CMake
-captures Git identity only if the C++ project has its own repository metadata;
-otherwise it uses the base application version. No reference or enclosing
-repository hash is attributed to this prototype. The executable embeds its
-version label and application icon. Builds remain dependent on local runtime DLLs.
+The build reads the local `VERSION` file, which records the version from the
+reference application. CMake captures Git identity only if the C++ project has
+its own repository metadata. The executable embeds its version label and the
+icon rendered from the SVG by a native Qt build tool. The development launcher
+uses the local SDK. The portable folder resolves Qt plugins and QML imports
+relative to the executable through `qt.conf`.

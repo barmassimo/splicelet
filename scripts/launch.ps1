@@ -1,11 +1,12 @@
 param(
-    [string]$ReferenceRoot = (Join-Path $PSScriptRoot '..\..\splicelet'),
+    [string]$ReferenceRoot,
     [string]$Source,
     [switch]$Muted,
     [switch]$SmokeTest,
-    [string]$Output
+    [string]$Output,
+    [string]$DependencyPrefix
 )
-. (Join-Path $PSScriptRoot 'runtime.ps1') -ReferenceRoot $ReferenceRoot
+. (Join-Path $PSScriptRoot 'runtime.ps1') -DependencyPrefix $DependencyPrefix -ReferenceRoot $ReferenceRoot
 $SpliceletExe = Join-Path $SpliceletCppRoot 'artifacts\build\Release\splicelet-cpp.exe'
 if (-not (Test-Path -LiteralPath $SpliceletExe)) { throw 'Build first: powershell -NoProfile -File scripts/build.ps1' }
 $SpliceletArgs = @()

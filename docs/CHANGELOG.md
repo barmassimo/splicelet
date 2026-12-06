@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Build and launch from a local native SDK. Create a portable Windows x64
+  folder with the Qt and FFmpeg runtimes using `scripts/package-portable.ps1`.
+
 ### Added
 
 - Separate C++/Qt Quick prototype for single-source video/audio preview, timeline

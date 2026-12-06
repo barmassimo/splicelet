@@ -9,9 +9,9 @@ editor remains the reference application.
 
 ## Build and launch
 
-Requires Visual Studio Community 2026 with x64 C++ and CMake tools, plus the
-existing Splicelet project-local `.envs/video-tech` environment. By default,
-the Python checkout is the sibling directory `../splicelet`.
+Requires Visual Studio Community 2026 with x64 C++ and CMake tools and a local
+Qt/FFmpeg SDK. See [SDK setup](docs/DEVELOPMENT.md#local-requirements).
+C++ build and launch use the local SDK without a Splicelet Python checkout.
 
 From this directory in PowerShell:
 
@@ -20,11 +20,16 @@ powershell -NoProfile -File scripts/build.ps1
 & '.\Launch Splicelet Cpp.cmd'
 ```
 
-Use **Ctrl+I** or drop a local media file into the workspace. No Python
-interpreter is used by the application. Preview calls FFmpeg libraries directly;
-export runs the existing FFmpeg executable with the reference encoding settings.
-This development build still loads Qt/FFmpeg DLLs from the reference environment;
-it is not a standalone portable distribution.
+Use **Ctrl+I** or drop a local media file into the workspace. Preview calls
+FFmpeg libraries directly. Export runs FFmpeg with the reference encoding settings.
+
+## Portable Windows build
+
+Double-click [Build Splicelet Portable.cmd](Build%20Splicelet%20Portable.cmd).
+
+Copy the resulting folder from `artifacts/portable/` and open
+`splicelet-cpp.exe` inside it. The folder includes Qt, FFmpeg and the x64
+Visual C++ runtime DLLs. See [portable packaging](docs/DEVELOPMENT.md#portable-packaging).
 
 - [User interactions](docs/MANUAL.md)
 - [Architecture](docs/ARCHITECTURE.md)

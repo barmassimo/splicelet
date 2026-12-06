@@ -1,5 +1,6 @@
 #include "exporting.h"
 #include "transition_video.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -14,6 +15,13 @@
 #include <windows.h>
 
 namespace exporting {
+QString ffmpegExecutable() {
+    const auto bundled = QDir(QCoreApplication::applicationDirPath()).filePath("ffmpeg.exe");
+    if (QFileInfo(bundled).isFile())
+        return bundled;
+    return qEnvironmentVariable("SPLICELET_FFMPEG");
+}
+
 namespace {
 QString number(double value,int decimals=12) {return QString::number(value,'f',decimals);}
 void error(const QString& text) {throw std::runtime_error(text.toStdString());}

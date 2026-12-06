@@ -191,12 +191,13 @@ int editingProbe(const QString& path,const QString& scriptPath,const QString& ou
         QString name=QFileInfo(options["name"].toString("export.mp4")).fileName(),dest=output+"/"+name;
         if(options["destination"].isString())dest=options["destination"].toString();
         std::atomic<bool> cancel{false};std::mutex lock;bool raced=false,snapshotEdited=false;
-        auto result=exporting::render(spec,dest,qEnvironmentVariable("SPLICELET_FFMPEG"),cancel,lock,[&](double progress,const QString&) {
+        const auto executable = exporting::ffmpegExecutable();
+        auto result=exporting::render(spec,dest,executable,cancel,lock,[&](double progress,const QString&) {
             if(options.contains("cancelAt")&&progress>=options["cancelAt"].toDouble())cancel=true;
             if(options["race"].toBool()&&progress>=.1&&!raced){save(dest,"racing destination");raced=true;}
             if(options["snapshotEdit"].toBool()&&progress>=.1&&!snapshotEdited){model.select(0);model.erase();snapshotEdited=true;}
         });
-        auto args=spec.parts.empty()||sources.size()>1||montage::composed(spec.parts,edit::Lane::Video)?QStringList{}:exporting::command(spec,qEnvironmentVariable("SPLICELET_FFMPEG"),"audio.f32le","render.mp4");
+        auto args=spec.parts.empty()||sources.size()>1||montage::composed(spec.parts,edit::Lane::Video)?QStringList{}:exporting::command(spec,executable,"audio.f32le","render.mp4");
         exports.append(QJsonObject{{"name",name},{"state",result.state},{"message",result.message},{"snapshotEdited",snapshotEdited},{"command",QJsonArray::fromStringList(args)}});
     }
     save(output+"/report.json",QJsonDocument(QJsonObject{{"states",states},{"frames",frames},{"exports",exports},{"navigation",navigation}}).toJson());

@@ -23,6 +23,7 @@ struct Spec {
 };
 struct Result { QString state,message; };
 using Progress=std::function<void(double,const QString&)>;
+QString ffmpegExecutable();
 QString validateDestination(const QString& source,const QString& destination);
 QStringList command(const Spec&,const QString& executable,const QString& pcm,const QString& rendered,
     const QString& transitions={},const QString& audioFilter={});

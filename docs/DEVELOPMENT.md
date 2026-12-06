@@ -4,19 +4,26 @@
 
 - Windows x64 and PowerShell.
 - Visual Studio Community 2026 with x64 C++ tools and its bundled CMake tools.
-- An existing Splicelet Python checkout with its `.envs/video-tech` environment,
-  including Qt/FFmpeg headers, import libraries, tools and runtime DLLs.
+- A Qt 6/FFmpeg x64 SDK with the `video-tech/Library` layout and the FFmpeg
+  encoders used by export. Packaging also uses the SDK's Qt deployment tools.
+  The scripts default to `artifacts/sdk/Library`.
 
-No installation or download is performed by this prototype. Python from the
-reference environment generates the executable icon at build time and runs the
-comparison probes; the C++ application itself does not use Python.
-
-The scripts default to the sibling checkout `../splicelet`. Set `-ReferenceRoot`
-on build, launch and tests to use another location. Run from the C++ project root:
+To initialize that SDK once using the existing native dependencies, run the
+following from the C++ project root:
 
 ```powershell
-powershell -NoProfile -File scripts/build.ps1 -ReferenceRoot '<Python checkout>'
-powershell -NoProfile -File scripts/launch.ps1 -ReferenceRoot '<Python checkout>' -Source '<local media file>'
+powershell -NoProfile -File scripts/prepare-sdk.ps1 -SourcePrefix '../splicelet/.envs/video-tech/Library'
+```
+
+The setup copies native dependencies into the C++ workspace and makes the Qt
+configuration relative to that SDK. It requires no downloads, installation or
+Python interpreter. You can also pass an existing compatible SDK using
+`-DependencyPrefix` on build, launch and packaging. To refresh the local SDK,
+move the old `artifacts/sdk` aside before running the setup again.
+
+```powershell
+powershell -NoProfile -File scripts/build.ps1
+powershell -NoProfile -File scripts/launch.ps1 -Source '<local media file>'
 ```
 
 The build script detects Visual Studio with vswhere and configures its x64 CMake
@@ -26,11 +33,35 @@ files stay under `artifacts/`. The missing optional Vulkan-header CMake warning
 does not prevent this CPU-preview build.
 
 Output is `artifacts/build/Release/splicelet-cpp.exe`. Use the launch script or
-root CMD launcher to provide its DLL paths. This executable is not a portable
-folder or installer. Version and icon resources are generated at build time;
-rebuild after changing the reference version or the C++ source.
+root CMD launcher to provide its DLL paths. CMake renders the original SVG with
+Qt at build time and embeds the resulting icon. The local `VERSION` file records
+the application version from `splicelet/__init__.py` in the reference checkout.
+Refresh it from that source only when an application release is requested.
+
+## Portable packaging
+
+Double-click [Build Splicelet Portable.cmd](../Build%20Splicelet%20Portable.cmd)
+and read the output folder in the console. To package from PowerShell, run the
+script below.
+
+```powershell
+powershell -NoProfile -File scripts/package-portable.ps1
+```
+
+The script builds Release and assembles a new folder under `artifacts/portable/`
+with the application, Qt libraries, QML imports and plugins, FFmpeg and its
+DLLs, and the x64 Visual C++ runtime from Visual Studio. Copy the complete
+folder and run `splicelet-cpp.exe` directly on Windows x64. Keep the executable
+together with its files and subfolders. Projects still link to media at its
+saved path, and preferences and caches use their usual Windows locations.
+
+The generated folder is for local use. See [distribution limits](#limits-and-distribution)
+before publishing binaries.
 
 ## Checks
+
+The comparison scripts use the Python reference checkout. They default to
+`../splicelet` and accept `-ReferenceRoot` on the suite launcher.
 
 ```powershell
 powershell -NoProfile -File scripts/run-tests.ps1
@@ -75,7 +106,7 @@ checks compound effects separately.
 For a focused comparison, configure the local runtime paths, then use its Python:
 
 ```powershell
-. .\scripts\runtime.ps1
+. .\scripts\runtime.ps1 -ReferenceRoot '../splicelet'
 & (Join-Path $ReferenceRoot '.envs\video-tech\python.exe') scripts/verify_editing.py --reference $ReferenceRoot --case audio-resampled
 ```
 

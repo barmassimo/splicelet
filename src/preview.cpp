@@ -984,7 +984,7 @@ void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,doub
         if(exportThread_.joinable())exportThread_.join();
         exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatusError_=false;
         exportStatus_="Preparing export...";Q_EMIT exportChanged();
-        auto executable=qEnvironmentVariable("SPLICELET_FFMPEG");
+        auto executable=exporting::ffmpegExecutable();
         exportThread_=std::jthread([this,spec,path,executable] {
             QElapsedTimer notify;notify.start();
             auto result=exporting::render(spec,path,executable,exportCancelled_,finalizeLock_,[&](double progress,const QString& message) {
