@@ -159,8 +159,12 @@ $playbackOutput = Join-Path $SpliceletCppRoot ('artifacts/playback-controls-' + 
 
 It checks the frame counter, typed frame-step symbols, volume save/reopen,
 mute recall, full screen and restored window state, playback shortcuts in full
-screen, and shortcut dialog focus. Use a fixture longer than 5.2 seconds to
-exercise the Left/Right five-second jumps. Omit `--muted` to
+screen, and shortcut dialog focus. A fixture longer than three seconds also
+exercises a split and an overlapping move during playback and plays across
+both types of edit point. A fixture longer than six seconds checks prepared
+Play and seeks during playback using the arrow keys, a ruler click and a clip
+double-click. It reports startup and the time until the clock advances after
+each seek. Omit `--muted` to
 exercise the device-clock meter if an audio device is available. The smoke mutes
 listening before playback. The native self-test checks both PCM formats, partial
 sample writes and peak hold without an audio device.

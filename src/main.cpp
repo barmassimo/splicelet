@@ -204,6 +204,81 @@ void playbackControlsSmoke(Preview& preview, QQuickWindow* window, const QString
                          meter->mapToScene({meter->width(),0}).x() <= window->width(); },
             "The controls should share a row when both groups fit.");
     require(window->grabWindow().save(folder + "/playback-controls-wide.png"), "Could not capture the wide controls.");
+
+    if (preview.duration() > 3.) preview.toggleMute();
+    if (preview.duration() > 6.) {
+        preview.seek(0.);
+        waitFor([&] { return !preview.busy(); }, "Could not prepare the start of playback.");
+        QTest::qWait(100);
+        QElapsedTimer latency;
+        latency.start();
+        preview.toggle();
+        require(preview.audioEnabled() || !preview.busy(), "Play waited for video that was already prepared.");
+        waitFor([&] { return !preview.busy() && preview.playing(); }, "Prepared playback did not start.");
+        std::cout << "Prepared play: " << latency.elapsed() << " ms\n";
+        const auto liveSeek = [&](auto navigate, double target, const char* label) {
+            latency.restart();
+            navigate();
+            const auto landing = preview.position();
+            require(!preview.busy() && preview.playing() && std::abs(landing-target) < .25,
+                    "A live seek did not move the playhead without buffering.");
+            waitFor([&] { return preview.playing() && preview.position() > landing+.015; },
+                    "Playback did not advance from the new position.");
+            std::cout << label << " to clock advancement: " << latency.elapsed() << " ms\n";
+        };
+        liveSeek([&] { QTest::keyClick(window,Qt::Key_Right); },5.,"Forward five seconds");
+        liveSeek([&] { QTest::keyClick(window,Qt::Key_Left,Qt::ControlModifier); },0.,"Previous boundary");
+        liveSeek([&] { QTest::keyClick(window,Qt::Key_Right); },5.,"Forward five seconds");
+        liveSeek([&] { QTest::keyClick(window,Qt::Key_Left); },0.,"Backward five seconds");
+        auto* timeline = item("editTimeline");
+        const auto timelinePoint = [&](double position, double y) {
+            const auto x = (position-timeline->property("viewStart").toDouble()) /
+                timeline->property("secondsPerPixel").toDouble();
+            return timeline->mapToScene({x,y}).toPoint();
+        };
+        const auto rulerTarget = preview.duration()*.4;
+        liveSeek([&] {
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,timelinePoint(rulerTarget,18.));
+        },rulerTarget,"Ruler click");
+        const auto clipTarget = preview.duration()*.65;
+        liveSeek([&] {
+            const auto point = timelinePoint(clipTarget,timeline->property("videoLaneY").toDouble()+24.);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,point);
+        },clipTarget,"Clip double-click");
+        preview.toggle();
+    }
+
+    if (preview.duration() > 3.) {
+        preview.seek(.8);
+        waitFor([&] { return !preview.busy(); }, "Could not prepare a live edit.");
+        preview.toggle();
+        waitFor([&] { return preview.playing() && !preview.busy() && preview.position() > .95; },
+                "Could not start playback for a live split.");
+        auto peaks = preview.audioPeaks();
+        preview.split();
+        require(preview.clips().size() == 2 && preview.playing() && !preview.busy() && preview.audioPeaks() == peaks,
+                "Splitting during playback reset the transport or meter.");
+        const auto cut = preview.clips()[1].toMap()["start"].toDouble();
+        preview.toggle();
+        const auto playFrom = [&](double position) {
+            preview.seek(position);
+            waitFor([&] { return !preview.busy(); }, "Could not prepare playback before the edit point.");
+            preview.toggle();
+            waitFor([&] { return preview.playing() && !preview.busy(); }, "Playback before the edit point did not start.");
+        };
+        playFrom(cut-.45);
+        waitFor([&] { return preview.playing() && preview.position() > cut+.12; }, "Playback stalled at a straight cut.");
+        preview.toggle();
+        playFrom(cut-.65);
+        peaks = preview.audioPeaks();
+        preview.moveClip(1,cut-.2,0);
+        require(preview.clips()[1].toMap()["start"].toDouble() < cut &&
+                preview.playing() && !preview.busy() && preview.audioPeaks() == peaks,
+                "Moving a clip during playback did not create an overlap or preserve the transport and meter.");
+        waitFor([&] { return preview.playing() && preview.position() > cut+.12; }, "Playback stalled in a crossfade.");
+        preview.toggle();
+    }
     std::cout << (preview.audioEnabled() ? "Device-clock stereo meter exercised.\n" : "No audio device used.\n");
 }
 void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {

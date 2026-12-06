@@ -78,8 +78,14 @@ last saved timeline and source library. Export produces a rendered MP4.
 Paused video seeks choose the source frame covering the requested time. Audio-only
 frame steps follow decoded block anchors. The transport shows the displayed
 frame or block as **Frame N / Total**. Left and Right jump five seconds to
-the nearest indexed position and retain the playback state. Audio plays as stereo at 48 kHz when a compatible output
-device is available. `-Muted` disables device output and uses a wall clock.
+the nearest indexed position and retain the playback state. While paused, the
+editor prepares the preview for Play. A seek during Play moves the playhead
+immediately and resumes audio as soon as samples from the destination arrive.
+The picture updates as decoding catches up. During playback, the editor reads
+ahead at cuts and crossfades. A split or move during playback takes effect in the audio as
+soon as the device finishes the samples it has already queued.
+Audio plays as stereo at 48 kHz when a compatible output device is available.
+`-Muted` disables device output and uses a wall clock.
 Full screen shows the preview and keeps the playback shortcuts available.
 
 Ruler seeks and clip double-clicks snap to a clip boundary within 8 pixels,

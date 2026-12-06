@@ -84,8 +84,10 @@ set by the first video source. Each active subtree is mixed before its clip-wide
 fade for the corresponding stream and any crossfade at the parent level. Each blend uses the sibling clips'
 full overlap for its linear weights, including during partial export. PCM gain
 uses absolute project sample indices. Preview keeps audio readers across
-overlaps. Offline export restarts them at each interval. Both composite paths
-bound decoding to eight simultaneous source ranges, with bounded reader buffers.
+overlaps and prebuffers incoming audible ranges up to half a second ahead,
+including at straight cuts. Current readers take priority within the limit of
+eight readers. Offline export restarts readers at each interval. Both paths
+bound reader buffers.
 Source seek conversion reproduces Python's decimal-seconds-to-PTS truncation,
 avoiding an accidental advance to the following AAC packet at block boundaries.
 
@@ -133,18 +135,26 @@ size and modification time to the previews and publish atomically. The GUI
 maps visible clip parts to source time using the same exact ranges used by the
 timeline. Visuals are independent of playback and export.
 
-Playback requests snapshot the parts for their lane and the shared project duration. Each decoder has one
-pending request. Video queues at most six frames; audio
+Playback requests snapshot the parts for their lane and the shared project
+duration. Each decoder has one pending request. Video queues at most six frames; audio
 queues at most half a second of stereo PCM, emitted in blocks of at most 4096
 frames. Indexes themselves grow with source duration. Seeks replace pending work
 without joining a worker on the GUI thread; shutdown requests cancellation,
 wakes blocked queues and joins all workers.
 
-After buffering, playback follows QAudioSink's processed-sample clock. Muted
-mode and unavailable audio devices use a monotonic wall clock. Video workers
-can skip RGB conversion for frames whose indexed display intervals have ended,
-while decoding reference frames and retaining the frame covering a VFR hold.
-Offline probe decoding does not enable this recovery behavior.
+Paused transport prepares video and PCM at its current position. Play reuses
+that work and can start with 20 ms of PCM when the first picture is ready,
+or with the remaining PCM at the project end. A seek during Play moves the
+playhead to its destination and starts the new decoder jobs while the audio
+device discards the old samples. Playback at the destination starts with the
+first available PCM block. Video catches up independently. The workers refill
+the bounded queues. Playback follows QAudioSink's processed-sample clock. Muted
+mode and unavailable audio devices use a monotonic wall clock. An edit that
+keeps the transport position keeps this clock and any PCM already submitted to
+the sink. The replacement mix starts at the next unwritten stereo frame.
+Video workers can skip RGB conversion for frames whose indexed display
+intervals have ended, while decoding reference frames and retaining the frame
+covering a VFR hold. Offline probe decoding does not enable this recovery.
 
 The sink prefers float PCM, with device-bound int16 conversion as a fallback.
 Mute and attenuation through 100% use the sink. Higher listening gain scales

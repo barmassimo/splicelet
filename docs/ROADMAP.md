@@ -39,7 +39,10 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    follows the playback device. Mute retains the listening level, and the
    project saves volume from 0% to 200%. F11 or double-clicking the preview
    enters or exits full screen. The transport uses the reference icons and frame
-   counter. Help includes a scrollable shortcuts reference.
+   counter. Paused seeks prepare Play, live seeks let audio resume independently
+   of video, and audio reads ahead at cut and crossfade boundaries. Live splits
+   and moves keep the playback clock.
+   Help includes a scrollable shortcuts reference.
 8. **Editor presentation and export flow — implemented.** The reference guides
    the side panel, timeline, transport, status, recent-project entries, About
    dialog and export scope descriptions and filenames. The C++ editor exposes

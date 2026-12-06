@@ -207,7 +207,7 @@ private:
     void finishImport(const QString& message);
     void placeSource(int source, std::optional<double> position, edit::Lane lane);
     void applyHistory(bool redo);
-    struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position; bool playing;
+    struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position;
         std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
     QVariantList clipItems(edit::Lane) const;
     QString clipName(const edit::Clip& clip) const;
@@ -217,7 +217,8 @@ private:
     void updateFrameIndex(const std::vector<edit::Part>& parts);
     void runImport(std::stop_token stop);
     void runDecoder(bool audio, std::stop_token stop);
-    void request(double position, bool playing);
+    enum class RequestKind { Refresh, Navigation, Edit };
+    void request(double position, bool playing, RequestKind kind = RequestKind::Refresh);
     void stopSink();
     void tick();
     void show(media::Frame&& frame);
@@ -231,6 +232,7 @@ private:
     int visualsRevision_ = 0;
     const bool outputDisabled_;
     bool muted_ = false, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
+    bool prepared_ = false, frameReady_ = false, liveSeek_ = false;
     bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;
     double savedVolume_ = 1.;
@@ -263,6 +265,7 @@ private:
     QIODevice* io_ = nullptr;
     QByteArray audioPending_;
     QByteArray boostedAudio_;
+    qint64 audioWrittenBytes_ = 0;
     double pendingGain_ = 1.;
     listening::Meter meter_;
     double meterTime_ = 0.;
@@ -278,6 +281,6 @@ private:
     std::deque<std::vector<float>> audio_;
     size_t audioSamples_ = 0;
     bool videoEof_ = true, audioEof_ = true;
-    QString decoderError_;
+    QString videoError_, audioError_;
     std::jthread importThread_, videoThread_, audioThread_;
 };

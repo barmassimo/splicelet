@@ -5,6 +5,7 @@
 
 namespace montage {
 using Sources = std::vector<std::shared_ptr<const media::Index>>;
+inline constexpr int previewAudioStartFrames = 960; // 20 ms at 48 kHz
 struct Canvas { int width, height; double fps; };
 struct Fit { int width, height, x, y; };
 struct Interval {

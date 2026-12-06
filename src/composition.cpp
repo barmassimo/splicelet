@@ -478,14 +478,47 @@ void compositeAudio(const Sources& sources, const std::vector<edit::Part>& parts
     std::map<size_t,std::unique_ptr<AudioReader>> readers;
     int64_t cursor = samples(position);
     const int64_t limit = samples(std::min(duration,end));
+    std::vector<size_t> upcoming;
+    if (continuous) {
+        for (size_t i = 0; i < parts.size() && !cancel(); ++i) {
+            const auto& part = parts[i];
+            if (sources[part.source]->audio && samples(part.end.seconds()) > cursor &&
+                samples(part.start.seconds()) < limit)
+                upcoming.push_back(i);
+        }
+        std::ranges::sort(upcoming,[&](size_t a, size_t b) { return parts[a].start < parts[b].start; });
+    }
+    size_t next = 0;
+    auto prefetch = [&] {
+        // Current parts precede future ones, so prefetch never displaces a
+        // required reader. Each reader holds at most one waiting PCM block.
+        constexpr int lookahead = sampleRate / 2;
+        while (next < upcoming.size() && readers.size() < edit::maxActiveParts && !cancel()) {
+            const auto index = upcoming[next];
+            const auto& part = parts[index];
+            const auto start = samples(part.start.seconds());
+            if (start - cursor > lookahead) break;
+            ++next;
+            const auto begin = std::max(cursor,start);
+            const auto stop = std::min(limit,samples(part.end.seconds()));
+            if (begin < stop)
+                readers.emplace(index,std::make_unique<AudioReader>(*sources[part.source],part,begin,stop,cancel));
+        }
+    };
+    const auto startupEnd = cursor + (continuous ? previewAudioStartFrames : 0);
+    if (cancel()) return;
     for (const auto& interval : intervals(parts,duration)) {
         const int64_t finish = std::min(samples(interval.end.seconds()),limit);
         if (finish <= cursor) continue;
         if (cancel()) return;
         // Offline processing starts a fresh resampler at each composition
         // interval. Playback keeps a clip reader across its transition edges.
-        if (!continuous) readers.clear();
-        std::erase_if(readers,[&](const auto& entry) { return samples(parts[entry.first].end.seconds()) <= cursor; });
+        if (continuous) {
+            std::erase_if(readers,[&](const auto& entry) { return samples(parts[entry.first].end.seconds()) <= cursor; });
+            prefetch();
+        } else {
+            readers.clear();
+        }
         const auto steps = mixSteps(parts,interval,edit::Lane::Audio);
         std::array<AudioReader*,edit::maxActiveParts> active{};
         for (size_t i = 0; i < interval.count; ++i) {
@@ -493,18 +526,18 @@ void compositeAudio(const Sources& sources, const std::vector<edit::Part>& parts
             const auto& part = parts[index];
             const auto& source = *sources[part.source];
             if (!source.audio) continue;
-            auto& reader = readers[index];
-            if (!reader) {
-                const auto stop = continuous ? std::min(limit,samples(part.end.seconds())) : finish;
-                reader = std::make_unique<AudioReader>(source,part,cursor,stop,cancel);
-            }
-            active[i] = reader.get();
+            if (!continuous)
+                readers.emplace(index,std::make_unique<AudioReader>(source,part,cursor,finish,cancel));
+            if (cancel()) return;
+            active[i] = readers.at(index).get();
         }
         while (cursor < finish && !cancel()) {
-            const auto count = std::min<int64_t>(4096,finish-cursor);
+            const auto blockEnd = cursor < startupEnd ? std::min(finish,startupEnd) : finish;
+            const auto count = std::min<int64_t>(4096,blockEnd-cursor);
             auto block = mixPcm(steps,active,cursor,size_t(count),cancel);
             if (cancel() || !publish(std::move(block))) return;
             cursor += count;
+            if (continuous && cursor < finish) prefetch();
         }
         if (cursor >= limit) return;
     }

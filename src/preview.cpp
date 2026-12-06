@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <ranges>
+#include <utility>
 
 namespace {
 edit::Lane track(int lane) { return lane == 1 ? edit::Lane::Audio : edit::Lane::Video; }
@@ -86,7 +87,8 @@ Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirector
     videoThread_ = std::jthread([this](std::stop_token stop) { runDecoder(false,stop); });
     audioThread_ = std::jthread([this](std::stop_token stop) { runDecoder(true,stop); });
     connect(&timer_, &QTimer::timeout, this, &Preview::tick);
-    timer_.start(10);
+    timer_.setTimerType(Qt::PreciseTimer);
+    timer_.start(8);
     audioStatus_ = outputDisabled_ ? "Muted (wall clock)" : "No source";
     recentProjects_ = QSettings().value("recentProjects").toStringList().mid(0,10);
     connect(this,&Preview::exportChanged,this,&Preview::changed);
@@ -516,7 +518,6 @@ void Preview::runDecoder(bool audio, std::stop_token stop) {
           job = std::move(*pending); pending.reset(); }
         auto stale = [&] { return stop.stop_requested() || job.generation != generation_.load(); };
         try {
-            const bool composite = job.sources.size() > 1 || montage::composed(*job.parts,audio ? edit::Lane::Audio : edit::Lane::Video);
             if (audio) {
                 auto publish = [&](std::vector<float>&& samples) {
                     std::unique_lock lock(mutex_);
@@ -524,10 +525,7 @@ void Preview::runDecoder(bool audio, std::stop_token stop) {
                     if (stale()) return false;
                     audioSamples_ += samples.size(); audio_.push_back(std::move(samples)); return true;
                 };
-                if (composite)
-                    montage::compositeAudio(job.sources,*job.parts,job.duration,job.position,job.duration,stale,publish,true);
-                else
-                    montage::audio(*job.source,*job.parts,job.duration,job.position,job.duration,stale,publish);
+                montage::compositeAudio(job.sources,*job.parts,job.duration,job.position,job.duration,stale,publish,true);
             } else {
                 auto publish = [&](media::Frame&& frame) {
                     std::unique_lock lock(mutex_);
@@ -536,23 +534,24 @@ void Preview::runDecoder(bool audio, std::stop_token stop) {
                     frames_.push_back(std::move(frame)); return true;
                 };
                 auto clock = [this] { return previewClock_.load(); };
+                const bool composite = job.sources.size() > 1 || montage::composed(*job.parts,edit::Lane::Video);
                 if (composite)
                     montage::compositeVideo(job.sources,montage::canvas(job.sources),*job.parts,job.duration,
-                                            job.position,job.playing,stale,publish,clock);
+                                            job.position,true,stale,publish,clock);
                 else
-                    montage::video(*job.source,*job.parts,job.duration,job.position,job.playing,stale,publish,clock);
+                    montage::video(*job.source,*job.parts,job.duration,job.position,true,stale,publish,clock);
             }
         } catch (const std::exception& error) {
             std::lock_guard lock(mutex_);
-            if (!stale()) decoderError_ = QString::fromUtf8(error.what());
+            if (!stale()) (audio ? audioError_ : videoError_) = QString::fromUtf8(error.what());
         }
         { std::lock_guard lock(mutex_);
           if (!stale()) { if (audio) audioEof_ = true; else videoEof_ = true; } }
     }
 }
 void Preview::stopSink() {
-    if (sink_) sink_->reset();
-    io_ = nullptr; audioPending_.clear(); boostedAudio_.clear(); started_ = false;
+    if (io_) sink_->reset();
+    io_ = nullptr; audioPending_.clear(); boostedAudio_.clear(); audioWrittenBytes_ = 0; started_ = false;
     meter_.reset();
     meterTime_ = 0.;
     Q_EMIT meterChanged();
@@ -572,55 +571,91 @@ void Preview::setupSink() {
     updateSinkVolume();
     audioStatus_ = int16_ ? "Stereo 48 kHz / int16" : "Stereo 48 kHz / float";
 }
-void Preview::request(double position, bool playing) {
+void Preview::request(double position, bool playing, RequestKind kind) {
     if (!source_ || closed_) return;
     const auto gen = ++generation_;
-    previewClock_.store(-1);
-    stopSink();
     position_ = std::clamp(position,0.,duration());
-    base_ = position_; playing_ = playing&&hasClips(); buffering_ = hasClips(); seekTimer_.start();
-    setStatus(playing ? "Buffering..." : "Seeking...");
-    const bool renderAudio = hasAudio() && playing_ && sink_;
+    prepared_ = hasClips();
+    frameReady_ = false;
+    playing_ = playing && prepared_;
+    liveSeek_ = kind == RequestKind::Navigation && playing_ && position_ < duration();
+    const bool keepClock = kind == RequestKind::Edit && playing_ && started_ &&
+        position_ < duration() && position_ == previewClock_.load();
+    double audioPosition = position_;
+    if (keepClock) {
+        if (io_) {
+            // Replace only PCM that has not been submitted to the device.
+            // Finish any partially written stereo frame on the old mix.
+            const int frameBytes = int16_ ? 4 : 8;
+            const auto remaining = (frameBytes - audioWrittenBytes_ % frameBytes) % frameBytes;
+            audioPending_.truncate(remaining);
+            if (!boostedAudio_.isEmpty()) boostedAudio_.truncate(remaining);
+            audioPosition = (std::nearbyint(base_ * 48000) + (audioWrittenBytes_ + remaining) / frameBytes) / 48000;
+        }
+    } else {
+        previewClock_.store(liveSeek_ ? position_ : -1.);
+        base_ = position_;
+    }
+    buffering_ = prepared_ && !keepClock && !liveSeek_;
+    seekTimer_.start();
+    if (keepClock) setStatus("Playing");
+    else setStatus(playing_ && !liveSeek_ ? "Buffering..." : "Seeking...");
+    const bool renderAudio = prepared_ && sink_ && audioPosition < duration();
     auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
     updateFrameIndex(*parts);
     auto audioParts = renderAudio && !lanesLinked()
         ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
     { std::lock_guard lock(mutex_);
-      frames_.clear(); audio_.clear(); audioSamples_ = 0; decoderError_.clear();
-      Request job{gen,source_,position_,playing_,std::move(parts),duration(),sources_};
+      frames_.clear(); audio_.clear(); audioSamples_ = 0; videoError_.clear(); audioError_.clear();
+      Request job{gen,source_,position_,std::move(parts),duration(),sources_};
       fittedFrames_ = sources_.size() > 1 || montage::composed(*job.parts,edit::Lane::Video);
-      videoEof_ = !hasClips(); audioEof_ = !renderAudio;
-      videoJob_ = hasClips() ? std::optional<Request>(job) : std::nullopt;
+      videoEof_ = !prepared_; audioEof_ = !renderAudio;
+      videoJob_ = prepared_ ? std::optional<Request>(job) : std::nullopt;
       job.parts = std::move(audioParts);
+      job.position = audioPosition;
       audioJob_ = !audioEof_ ? std::optional<Request>(job) : std::nullopt; }
-    if (!hasClips()) {
+    // Let the new readers start while the device discards the old audio.
+    condition_.notify_all();
+    if (!keepClock) stopSink();
+    if (!prepared_) {
         QImage black(640,360,QImage::Format_RGB888); black.fill(Qt::black); provider_->put(black);
         ++revision_; Q_EMIT frameChanged();
-        if (!playing) buffering_ = false;
     }
-    condition_.notify_all(); Q_EMIT changed();
+    Q_EMIT changed();
 }
 void Preview::toggle() {
     if (!source_ || importing_ || !hasClips()) return;
-    request(position_ >= duration() - 1e-6 && !playing_ ? 0. : position_, !playing_);
+    if (playing_) {
+        request(position_,false);
+    } else if (position_ >= duration() - 1e-6) {
+        request(0.,true);
+    } else if (!prepared_) {
+        request(position_,true);
+    } else {
+        playing_ = buffering_ = true;
+        setStatus("Buffering...");
+        tick();
+        if (buffering_) Q_EMIT changed();
+    }
 }
 void Preview::seek(double position) {
     if (!source_ || importing_ || !std::isfinite(position)) return;
     position = std::clamp(position,0.,duration());
     if (position < duration()) position = timeline_->snap(position);
-    request(position,playing_);
+    if (liveSeek_ && position == base_) return;
+    request(position,playing_,RequestKind::Navigation);
 }
 void Preview::jump(double seconds) {
     if (!hasClips() || importing_) return;
     const double target = std::clamp(position_+seconds,0.,duration());
     if (target >= duration()) {
-        request(timeline_->step(duration(),-1),playing_);
+        request(timeline_->step(duration(),-1),playing_,RequestKind::Navigation);
         return;
     }
     const double before = timeline_->snap(target);
     const double after = timeline_->step(before,1);
     const double nearest = after > before && after-target < target-before ? after : before;
-    request(nearest,playing_ && nearest < duration());
+    request(nearest,playing_ && nearest < duration(),RequestKind::Navigation);
 }
 void Preview::step(int direction) {
     if (!source_ || importing_) return;
@@ -647,7 +682,7 @@ bool Preview::seekText(const QString& text) {
 void Preview::jumpBoundary(int direction) {
     if (!timeline_ || importing_ || direction == 0) return;
     const double target = timeline_->boundary(position_, direction > 0 ? 1 : -1);
-    if (target != position_) request(target, playing_ && target < duration());
+    if (target != position_) request(target,playing_ && target < duration(),RequestKind::Navigation);
 }
 QVariantMap Preview::selectionRange() const {
     const auto range = timeline_ ? timeline_->selectionWindow() : std::nullopt;
@@ -696,7 +731,7 @@ QVariantList Preview::gapItems(edit::Lane lane) const {
 }
 void Preview::edited(bool success) {
     if(!success){setStatus("No change: choose a valid clip, split position or gap.",true);Q_EMIT changed();return;}
-    request(std::min(position_,duration()),playing_);Q_EMIT editChanged();
+    request(position_,playing_,RequestKind::Edit);Q_EMIT editChanged();
 }
 void Preview::split() {
     if (!timeline_ || busy()) return;
@@ -1048,6 +1083,7 @@ void Preview::pumpAudio() {
         const auto count = io_->write(samples.constData(),size);
         if (count < 0) throw std::runtime_error("Cannot write to the audio device.");
         if (!count) return;
+        audioWrittenBytes_ += count;
         meter_.append({audioPending_.constData(), size_t(count)}, int16_);
         audioPending_.remove(0,count);
         if (!boostedAudio_.isEmpty()) boostedAudio_.remove(0,count);
@@ -1057,32 +1093,41 @@ void Preview::tick() {
     if (closed_ || !source_) return;
     try {
         std::unique_lock lock(mutex_);
-        if (!decoderError_.isEmpty()) { const auto error = decoderError_; decoderError_.clear(); throw std::runtime_error(error.toStdString()); }
+        auto& decoderError = playing_ && sink_ && videoError_.isEmpty() ? audioError_ : videoError_;
+        if (!decoderError.isEmpty()) throw std::runtime_error(std::exchange(decoderError,QString{}).toStdString());
+        if ((buffering_ || liveSeek_) && !frameReady_ && !frames_.empty() &&
+            (!playing_ || frames_.front().position <= base_ + 1e-6)) {
+            auto frame = std::move(frames_.front()); frames_.pop_front();
+            frameReady_ = true;
+            lock.unlock(); condition_.notify_all(); show(std::move(frame)); lock.lock();
+        }
         if (!playing_) {
-            if (!frames_.empty()) {
-                auto frame = std::move(frames_.front()); frames_.pop_front();
-                lock.unlock(); condition_.notify_all(); show(std::move(frame)); buffering_ = false;
+            if (buffering_ && (frameReady_ || videoEof_)) {
+                buffering_ = false;
+                lock.unlock();
                 if (!importing_ && status_ == "Seeking...") setStatus("Ready");
                 Q_EMIT changed();
-            } else if (videoEof_) { buffering_ = false; }
+            }
             return;
         }
         if (!started_) {
-            if (hasVideo() && frames_.empty() && !videoEof_) return;
-            if (sink_ && audioSamples_ < size_t(.08 * 48000 * 2) && !audioEof_) return;
+            if (!liveSeek_ && hasVideo() && !frameReady_ && frames_.empty() && !videoEof_) return;
+            const size_t minimumAudioSamples = liveSeek_ ? 2 : 2 * montage::previewAudioStartFrames;
+            if (sink_ && audioSamples_ < minimumAudioSamples && !audioEof_) return;
             lock.unlock();
             if (sink_) {
                 io_ = sink_->start();
                 if (!io_) { sink_.reset(); audioStatus_ = "Audio start failed (wall clock)"; }
                 else pumpAudio();
             }
-            wall_.start(); started_ = true; buffering_ = false;
+            wall_.start(); started_ = true; buffering_ = liveSeek_ = false;
             setStatus("Playing");
             lock.lock();
         }
         lock.unlock();
         pumpAudio();
-        if (sink_ && sink_->error() != QtAudio::NoError)
+        const auto deviceError = sink_ ? sink_->error() : QtAudio::NoError;
+        if (deviceError == QtAudio::OpenError || deviceError == QtAudio::IOError || deviceError == QtAudio::FatalError)
             throw std::runtime_error("Audio device error. Pause and reimport to reconnect.");
         const bool deviceClock = sink_ && io_;
         const double elapsed = deviceClock ? sink_->processedUSecs()/1000000. : wall_.nsecsElapsed()/1e9;
@@ -1103,10 +1148,12 @@ void Preview::tick() {
         position_ = clock;
         // Match the reference transport tolerance; resampled tails need not land
         // on the same microsecond as the device's processed-sample clock.
-        if (clock >= duration() - .002) { stopSink(); playing_ = false; buffering_ = false; setStatus("End of source"); }
+        if (clock >= duration() - .002) {
+            stopSink(); playing_ = buffering_ = prepared_ = false; setStatus("End of source");
+        }
         Q_EMIT changed();
     } catch (const std::exception& error) {
-        ++generation_; condition_.notify_all(); stopSink(); playing_ = false; buffering_ = false;
+        ++generation_; condition_.notify_all(); stopSink(); playing_ = buffering_ = prepared_ = liveSeek_ = false;
         setStatus("Playback failed: " + QString::fromUtf8(error.what()),true); Q_EMIT changed();
     }
 }
