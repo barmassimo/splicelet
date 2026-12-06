@@ -573,14 +573,35 @@ void Preview::setupSink() {
 }
 void Preview::request(double position, bool playing, RequestKind kind) {
     if (!source_ || closed_) return;
+    const auto extent = duration();
+    position_ = std::clamp(position,0.,extent);
+    auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
+    auto audioParts = sink_ && !lanesLinked()
+        ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
+    const bool keepClock = kind == RequestKind::Edit && playing && hasClips() && started_ &&
+        position_ < extent && position_ == previewClock_.load();
+    if (keepClock && extent == playbackDuration_ && playbackVideoParts_ && playbackAudioParts_) {
+        // Keep the existing decoder jobs if the edit only affects completed
+        // parts. In a video gap, an earlier edge can change the black cadence.
+        const auto remaining = [cutoff = position_ - 1. / 48000](const std::vector<edit::Part>& lane) {
+            return lane | std::views::filter([cutoff](const edit::Part& part) { return part.end.seconds() > cutoff; });
+        };
+        const auto coversPosition = [this](const edit::Part& part) {
+            return part.start.seconds() <= position_ && position_ < part.end.seconds();
+        };
+        if (std::ranges::any_of(*parts,coversPosition) &&
+            std::ranges::equal(remaining(*parts),remaining(*playbackVideoParts_)) &&
+            (!sink_ || std::ranges::equal(remaining(*audioParts),remaining(*playbackAudioParts_)))) {
+            updateFrameIndex(*parts);
+            Q_EMIT changed();
+            return;
+        }
+    }
     const auto gen = ++generation_;
-    position_ = std::clamp(position,0.,duration());
     prepared_ = hasClips();
     frameReady_ = false;
     playing_ = playing && prepared_;
-    liveSeek_ = kind == RequestKind::Navigation && playing_ && position_ < duration();
-    const bool keepClock = kind == RequestKind::Edit && playing_ && started_ &&
-        position_ < duration() && position_ == previewClock_.load();
+    liveSeek_ = kind == RequestKind::Navigation && playing_ && position_ < extent;
     double audioPosition = position_;
     if (keepClock) {
         if (io_) {
@@ -600,14 +621,14 @@ void Preview::request(double position, bool playing, RequestKind kind) {
     seekTimer_.start();
     if (keepClock) setStatus("Playing");
     else setStatus(playing_ && !liveSeek_ ? "Buffering..." : "Seeking...");
-    const bool renderAudio = prepared_ && sink_ && audioPosition < duration();
-    auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
+    const bool renderAudio = prepared_ && sink_ && audioPosition < extent;
     updateFrameIndex(*parts);
-    auto audioParts = renderAudio && !lanesLinked()
-        ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
+    playbackVideoParts_ = parts;
+    playbackAudioParts_ = audioParts;
+    playbackDuration_ = extent;
     { std::lock_guard lock(mutex_);
       frames_.clear(); audio_.clear(); audioSamples_ = 0; videoError_.clear(); audioError_.clear();
-      Request job{gen,source_,position_,std::move(parts),duration(),sources_};
+      Request job{gen,source_,position_,std::move(parts),extent,sources_};
       fittedFrames_ = sources_.size() > 1 || montage::composed(*job.parts,edit::Lane::Video);
       videoEof_ = !prepared_; audioEof_ = !renderAudio;
       videoJob_ = prepared_ ? std::optional<Request>(job) : std::nullopt;

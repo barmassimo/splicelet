@@ -47,6 +47,7 @@ struct Layer {
     Time start, end;
     uint64_t id;
     ClipFades fades;
+    bool operator==(const Layer&) const = default;
 };
 struct Part {
     Time start, end, sourceStart, sourceEnd;
@@ -55,6 +56,7 @@ struct Part {
     size_t source = 0;
     std::vector<Layer> parents;
     ClipFades fades;
+    bool operator==(const Part&) const = default;
 };
 struct State {
     std::vector<Clip> clips;

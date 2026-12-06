@@ -841,11 +841,13 @@ Item {
         background: Rectangle { color: root.theme.caption; radius: 2 }
     }
     Rectangle {
+        objectName: "timelinePlayhead"
         readonly property real playheadX: root.xAt(root.playheadPosition)
         x: Math.min(root.width - width, playheadX)
         z: 6
         y: 26; width: 2; height: root.lanesBottom - y
         visible: root.preview.hasClips && playheadX >= 0 && playheadX <= root.width
+        antialiasing: true
         color: root.followEnabled ? root.theme.followPlayhead : root.theme.playhead
         Rectangle { x: -5; y: -5; width: 12; height: 13; radius: 2; color: parent.color }
     }

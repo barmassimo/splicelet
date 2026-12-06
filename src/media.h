@@ -36,7 +36,7 @@ void video(const Index& source, double position, bool playing, Cancel cancelled,
 void thumbnails(const Index& source, const Cancel& cancelled,
                 const std::function<void(Frame&&)>& publish);
 void audio(const Index& source, double position, Cancel cancelled,
-           const std::function<bool(std::vector<float>&&)>& publish, double end = -1);
+           const std::function<bool(std::vector<float>&&)>& publish, double end = -1, bool preview = false);
 double framePosition(const Index& source, double position);
 int selfTest();
 }

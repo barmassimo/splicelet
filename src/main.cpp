@@ -231,21 +231,19 @@ void playbackControlsSmoke(Preview& preview, QQuickWindow* window, const QString
         liveSeek([&] { QTest::keyClick(window,Qt::Key_Right); },5.,"Forward five seconds");
         liveSeek([&] { QTest::keyClick(window,Qt::Key_Left); },0.,"Backward five seconds");
         auto* timeline = item("editTimeline");
-        const auto timelinePoint = [&](double position, double y) {
-            const auto x = (position-timeline->property("viewStart").toDouble()) /
-                timeline->property("secondsPerPixel").toDouble();
-            return timeline->mapToScene({x,y}).toPoint();
+        const auto timelineSeek = [&](double position, double y, bool doubleClick, const char* label) {
+            const auto viewStart = timeline->property("viewStart").toDouble();
+            const auto scale = timeline->property("secondsPerPixel").toDouble();
+            const auto point = timeline->mapToScene({(position-viewStart)/scale,y}).toPoint();
+            // On a long timeline a single pixel can represent several seconds.
+            const auto target = viewStart+timeline->mapFromScene(point).x()*scale;
+            liveSeek([&] {
+                QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
+                if (doubleClick) QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,point);
+            },target,label);
         };
-        const auto rulerTarget = preview.duration()*.4;
-        liveSeek([&] {
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,timelinePoint(rulerTarget,18.));
-        },rulerTarget,"Ruler click");
-        const auto clipTarget = preview.duration()*.65;
-        liveSeek([&] {
-            const auto point = timelinePoint(clipTarget,timeline->property("videoLaneY").toDouble()+24.);
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
-            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,point);
-        },clipTarget,"Clip double-click");
+        timelineSeek(preview.duration()*.4,18.,false,"Ruler click");
+        timelineSeek(preview.duration()*.65,timeline->property("videoLaneY").toDouble()+24.,true,"Clip double-click");
         preview.toggle();
     }
 
@@ -487,6 +485,21 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point(.005, 10));
     require(number("viewStart") < beforeDrag, "A ruler drag at the viewport edge did not scroll.");
     require(window->grabWindow().save(folder + "/timeline.png"), "Could not save the navigation screenshot.");
+
+    preview.seek(splitPosition);
+    ready();
+    auto* playhead = item("timelinePlayhead");
+    require(playhead->antialiasing(), "The playhead line is not antialiased.");
+    for (const int zoom : {2,5}) {
+        timeline->setProperty("zoomDuration",duration/zoom);
+        const auto fractionalX = std::floor(timeline->width()*.35)+.35;
+        timeline->setProperty("viewStart",preview.position()-fractionalX*number("secondsPerPixel"));
+        QTest::qWait(50);
+        require(playhead->isVisible() && near(playhead->x(),fractionalX),
+                "The zoomed playhead lost its fractional position.");
+        require(window->grabWindow().save(folder + QString("/playhead-%1x.png").arg(zoom)),
+                "Could not save the zoomed playhead screenshot.");
+    }
 }
 void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& files, const QString& folder) {
     const auto require = [](bool condition, const char* message) {

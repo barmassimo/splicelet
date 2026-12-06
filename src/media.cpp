@@ -5,8 +5,10 @@
 #include <memory>
 #include <stdexcept>
 #include <iostream>
+#include <iterator>
 #include <filesystem>
 #include <charconv>
+#include <string_view>
 #include <intrin.h>
 extern "C" {
 #include <libavformat/avformat.h>
@@ -154,6 +156,69 @@ void decode(Input& input, Reader& reader, const std::function<void(AVFrame*)>& c
 void seek(Input& input, Reader& reader, int64_t pts) {
     check(av_seek_frame(input.ctx, reader.stream, std::max<int64_t>(0, pts), AVSEEK_FLAG_BACKWARD), "Seek");
     avcodec_flush_buffers(reader.ctx);
+}
+
+void prepareMatroskaAudioSeek(Input& input, int audio, const Index& source, int64_t target) {
+    if (!source.video || std::string_view(input.ctx->iformat->name) != "matroska,webm") return;
+    auto* audioStream = input.ctx->streams[audio];
+    const auto audioBase = audioStream->time_base;
+    const auto entries = avformat_index_get_entries_count(audioStream);
+    const auto* last = entries > 0 ? avformat_index_get_entry(audioStream,entries-1) : nullptr;
+    // Let short seeks use FFmpeg's normal index scan.
+    constexpr double minimumScanSeconds = 30.;
+    if (seconds(target,audioBase) <= (last ? seconds(last->timestamp,audioBase) : 0.) + minimumScanSeconds)
+        return;
+    const auto next = std::upper_bound(source.anchors.begin(),source.anchors.end(),target,
+        [](int64_t pts, const AudioAnchor& anchor) { return pts < anchor.pts; });
+    if (next == source.anchors.begin() || next == source.anchors.end()) return;
+
+    try {
+        // Use the video cues to find nearby audio index entries. A separate
+        // demuxer keeps the original audio seek's packet filtering intact.
+        Input scan(source.path,input.cancel);
+        if (!scan.ctx->pb || unsigned(audio) >= scan.ctx->nb_streams) return;
+        auto* const io = scan.ctx->pb;
+        const auto initialBytes = io->bytes_read;
+        constexpr int64_t maxScanBytes = 16 * 1024 * 1024;
+        scan.cancel = [&input,io,initialBytes] {
+            return input.cancel() || io->bytes_read-initialBytes >= maxScanBytes;
+        };
+        int video = -1;
+        for (unsigned i = 0; i < scan.ctx->nb_streams; ++i) {
+            const auto* stream = scan.ctx->streams[i];
+            if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+                !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+                video = int(i);
+                break;
+            }
+        }
+        if (video < 0) return;
+        const auto videoBase = scan.ctx->streams[video]->time_base;
+        const auto lead = av_rescale_q(250000,AV_TIME_BASE_Q,videoBase);
+        const auto hint = av_rescale_q_rnd(target,audioBase,videoBase,AV_ROUND_DOWN);
+        if (av_seek_frame(scan.ctx,video,std::max<int64_t>(0,hint-lead),AVSEEK_FLAG_BACKWARD) < 0) return;
+
+        auto* indexedAudio = scan.ctx->streams[audio];
+        if (indexedAudio->codecpar->codec_type != AVMEDIA_TYPE_AUDIO ||
+            av_cmp_q(indexedAudio->time_base,audioBase) != 0) return;
+        PacketOwner packet;
+        if (!packet.p) return;
+        const AVIndexEntry* following = nullptr;
+        while (!scan.cancel()) {
+            following = avformat_index_get_entry_from_timestamp(indexedAudio,next->pts,0);
+            if (following || av_read_frame(scan.ctx,packet.p) < 0) break;
+            av_packet_unref(packet.p);
+        }
+        const auto* preceding = avformat_index_get_entry_from_timestamp(indexedAudio,target,AVSEEK_FLAG_BACKWARD);
+        if (!preceding || !following || preceding->timestamp != std::prev(next)->pts || following->timestamp != next->pts)
+            return;
+        if (av_add_index_entry(audioStream,preceding->pos,preceding->timestamp,preceding->size,
+                               preceding->min_distance,preceding->flags) >= 0)
+            av_add_index_entry(audioStream,following->pos,following->timestamp,following->size,
+                               following->min_distance,following->flags);
+    } catch (const std::runtime_error&) {
+        // Keep the regular demuxer seek if the optional preparation fails.
+    }
 }
 struct Stop {};
 }
@@ -357,7 +422,7 @@ void thumbnails(const Index& source, const Cancel& cancelled,
 }
 
 void audio(const Index& source, double position, Cancel cancelled,
-           const std::function<bool(std::vector<float>&&)>& publish, double sourceEnd) {
+           const std::function<bool(std::vector<float>&&)>& publish, double sourceEnd, bool preview) {
     if (!source.audio) return;
     Input input(source.path, cancelled);
     Reader reader(input.ctx, AVMEDIA_TYPE_AUDIO);
@@ -365,7 +430,10 @@ void audio(const Index& source, double position, Cancel cancelled,
     const double absoluteStart = source.origin + position;
     int64_t cursor = roundEven(static_cast<long double>(absoluteStart) * 48000);
     const int64_t end = roundEven(static_cast<long double>(source.origin + (sourceEnd<0?source.duration:sourceEnd)) * 48000);
-    seek(input, reader, decimalTimestamp(absoluteStart,tb));
+    const auto target = decimalTimestamp(absoluteStart,tb);
+    if (preview) prepareMatroskaAudioSeek(input,reader.stream,source,std::max<int64_t>(0,target));
+    if (cancelled()) return;
+    seek(input,reader,target);
     struct Resampler { SwrContext* p = nullptr; ~Resampler() { swr_free(&p); } } swr;
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     bool initialized = false;

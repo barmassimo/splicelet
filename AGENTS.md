@@ -43,6 +43,12 @@
   requested change. Read relevant files only; avoid unrelated investigations
   and refactoring.
 - Use scripts/build.ps1 when a build is needed.
+- After changes that require a build, rebuild the standard executable used by
+  `Launch Splicelet Cpp.cmd` without waiting for a separate request. If the running
+  application locks that executable, notify the user immediately and say that
+  the standard launcher still opens the previous build. Ask the user to close
+  the application so the standard build can be retried. A separate verification
+  build does not update the standard launcher.
 - For documentation-only changes, review the text, links and commands.
   A build or functional test is unnecessary.
 - For visual QML changes, build as needed and inspect the affected layout.

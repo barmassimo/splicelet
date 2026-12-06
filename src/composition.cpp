@@ -8,6 +8,7 @@ extern "C" {
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <emmintrin.h>
 #include <exception>
 #include <map>
 #include <mutex>
@@ -19,6 +20,15 @@ namespace montage {
 namespace {
 constexpr double tolerance = 1e-9;
 constexpr int sampleRate = 48000;
+
+std::vector<size_t> partsByStart(const std::vector<edit::Part>& parts, const media::Cancel& cancel,
+                                 const auto& include) {
+    std::vector<size_t> indices;
+    for (size_t i = 0; i < parts.size() && !cancel(); ++i)
+        if (include(parts[i])) indices.push_back(i);
+    std::ranges::sort(indices,[&](size_t a, size_t b) { return parts[a].start < parts[b].start; });
+    return indices;
+}
 
 template<typename T>
 class Reader {
@@ -92,14 +102,22 @@ public:
               });
           }) {}
 
-    const std::vector<uint8_t>& pixels(double position, const media::Cancel& cancel) {
+    const std::vector<uint8_t>& pixels(double position, const media::Cancel& cancel, bool realtime) {
+        if (realtime && position < fittedUntil_ - tolerance) return rgb_;
         if (!lookahead_ && !finished_) advance(cancel);
         std::optional<media::Frame> current;
         while (lookahead_ && lookahead_->position <= position + tolerance) {
             current = std::move(lookahead_);
+            if (realtime && position < current->end - tolerance) {
+                lookahead_.reset();
+                break;
+            }
             advance(cancel);
         }
-        if (current && !cancel()) rgb_ = fitted(std::move(*current));
+        if (current && !cancel()) {
+            fittedUntil_ = current->end;
+            rgb_ = fitted(std::move(*current));
+        }
         return rgb_;
     }
 
@@ -166,6 +184,7 @@ private:
     Reader<media::Frame> reader_;
     std::optional<media::Frame> lookahead_;
     bool finished_ = false;
+    double fittedUntil_ = -1.;
     std::vector<uint8_t> rgb_;
 };
 
@@ -175,10 +194,11 @@ int64_t samples(double time) {
 
 class AudioReader {
 public:
-    AudioReader(const media::Index& source, const edit::Part& part, int64_t start, int64_t finish, media::Cancel cancel)
-        : reader_(cancel, [&source,part,start,finish](media::Cancel stale, const Reader<std::vector<float>>::Publish& put) {
+    AudioReader(const media::Index& source, const edit::Part& part, int64_t start, int64_t finish, media::Cancel cancel,
+                bool preview = false)
+        : reader_(cancel, [&source,part,start,finish,preview](media::Cancel stale, const Reader<std::vector<float>>::Publish& put) {
               const double localStart = part.sourceStart.seconds() + double(start-samples(part.start.seconds()))/sampleRate;
-              media::audio(source,localStart,stale,put,localStart+double(finish-start)/sampleRate);
+              media::audio(source,localStart,stale,put,localStart+double(finish-start)/sampleRate,preview);
           }) {}
 
     void read(std::vector<float>& output, const media::Cancel& cancel) {
@@ -284,6 +304,36 @@ struct Image {
     }
 };
 
+void blendPixels(std::vector<uint8_t>& outgoing, const std::vector<uint8_t>& incoming,
+                 float outgoingGain, float incomingGain) {
+    const auto zero = _mm_setzero_si128();
+    const auto leftGain = _mm_set1_ps(outgoingGain);
+    const auto rightGain = _mm_set1_ps(incomingGain);
+    const auto unpack = [&](const uint8_t* pixels) {
+        return _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(pixels)),zero);
+    };
+    const auto mixFour = [&](const __m128i left, const __m128i right) {
+        const auto first = _mm_mul_ps(_mm_cvtepi32_ps(left),leftGain);
+        const auto second = _mm_mul_ps(_mm_cvtepi32_ps(right),rightGain);
+        // Use the same rounding mode as nearbyint, then clamp when packing.
+        return _mm_cvtps_epi32(_mm_add_ps(first,second));
+    };
+    size_t i = 0;
+    for (; i+8 <= outgoing.size(); i += 8) {
+        const auto left = unpack(outgoing.data()+i);
+        const auto right = incoming.empty() ? zero : unpack(incoming.data()+i);
+        const auto low = mixFour(_mm_unpacklo_epi16(left,zero),_mm_unpacklo_epi16(right,zero));
+        const auto high = mixFour(_mm_unpackhi_epi16(left,zero),_mm_unpackhi_epi16(right,zero));
+        const auto packed = _mm_packus_epi16(_mm_packs_epi32(low,high),zero);
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(outgoing.data()+i),packed);
+    }
+    for (; i < outgoing.size(); ++i) {
+        const float first = outgoing[i]*outgoingGain;
+        const float second = incoming.empty() ? 0.f : incoming[i]*incomingGain;
+        outgoing[i] = uint8_t(std::clamp(std::nearbyint(first+second),0.f,255.f));
+    }
+}
+
 std::vector<uint8_t> mixImage(const std::vector<MixStep>& steps,
     const std::array<const std::vector<uint8_t>*,edit::maxActiveParts>& inputs, double stamp, size_t bytes) {
     std::array<Image,edit::maxActiveParts> stack;
@@ -310,11 +360,7 @@ std::vector<uint8_t> mixImage(const std::vector<MixStep>& steps,
         const double length = (step.end-step.start).seconds();
         const float outgoingGain = float((step.end.seconds()-stamp)/length);
         const float incomingGain = float((stamp-step.start.seconds())/length);
-        for (size_t i = 0; i < bytes; ++i) {
-            const float first = left.rendered[i]*outgoingGain;
-            const float second = incoming.empty() ? 0.f : incoming[i]*incomingGain;
-            left.rendered[i] = uint8_t(std::clamp(std::nearbyint(first+second),0.f,255.f));
-        }
+        blendPixels(left.rendered,incoming,outgoingGain,incomingGain);
         right = {};
     }
     if (!count) return std::vector<uint8_t>(bytes);
@@ -420,13 +466,39 @@ void compositeVideo(const Sources& sources, Canvas output, const std::vector<edi
                     double position, bool playing, media::Cancel cancel,
                     const std::function<bool(media::Frame&&)>& publish, const std::function<double()>& clock,
                     bool processedOnly) {
+    const bool realtime = playing && clock && !processedOnly;
+    std::map<size_t,std::unique_ptr<VideoReader>> readers;
+    const auto upcoming = realtime ? partsByStart(parts,cancel,[&](const edit::Part& part) {
+        return sources[part.source]->video && part.end.seconds() > position;
+    }) : std::vector<size_t>{};
+    size_t pending = 0;
+    const auto prefetch = [&](double stamp, double lookahead) {
+        while (pending < upcoming.size() && readers.size() < edit::maxActiveParts && !cancel()) {
+            const auto index = upcoming[pending];
+            const auto& part = parts[index];
+            const double start = part.start.seconds();
+            if (start > stamp + lookahead + tolerance) break;
+            ++pending;
+            const double end = std::min(duration,part.end.seconds());
+            if (end > stamp + tolerance && end > start + tolerance)
+                readers.emplace(index,std::make_unique<VideoReader>(
+                    *sources[part.source],output,part,std::max(stamp,start),end,cancel));
+        }
+    };
     for (const auto& interval : intervals(parts,duration)) {
+        if (cancel()) return;
+        if (!realtime) readers.clear();
         const double start = interval.start.seconds();
         const double end = std::min(duration,interval.end.seconds());
         double stamp = std::max(position,start);
         if (end <= stamp+tolerance || (processedOnly && !interval.processed)) continue;
+        if (realtime) {
+            std::erase_if(readers,[&](const auto& entry) { return parts[entry.first].end.seconds() <= stamp+tolerance; });
+            // The first picture after a seek only needs the active readers.
+            prefetch(stamp,0.);
+        }
         const auto steps = mixSteps(parts,interval,edit::Lane::Video);
-        std::array<std::unique_ptr<VideoReader>,edit::maxActiveParts> readers;
+        std::array<VideoReader*,edit::maxActiveParts> active{};
         std::array<size_t,edit::maxActiveParts> next{};
         auto frameTime = [&](size_t slot, size_t index) {
             const auto& part = parts[interval.parts[slot]];
@@ -437,7 +509,8 @@ void compositeVideo(const Sources& sources, Canvas output, const std::vector<edi
             return part.start.seconds()+local-part.sourceStart.seconds();
         };
         for (size_t i = 0; i < interval.count; ++i) {
-            const auto& part = parts[interval.parts[i]];
+            const auto index = interval.parts[i];
+            const auto& part = parts[index];
             const auto& source = *sources[part.source];
             size_t lo = part.range.first, hi = part.range.end;
             while (lo < hi) {
@@ -446,7 +519,11 @@ void compositeVideo(const Sources& sources, Canvas output, const std::vector<edi
                 else hi = mid;
             }
             next[i] = lo;
-            if (source.video) readers[i] = std::make_unique<VideoReader>(source,output,part,stamp,end,cancel);
+            if (!source.video) continue;
+            if (!realtime)
+                readers.emplace(index,std::make_unique<VideoReader>(source,output,part,stamp,end,cancel));
+            if (cancel()) return;
+            active[i] = readers.at(index).get();
         }
         size_t gapFrame = size_t(std::floor((stamp-start)*output.fps+tolerance))+1;
         while (stamp < end-tolerance && !cancel()) {
@@ -461,12 +538,13 @@ void compositeVideo(const Sources& sources, Canvas output, const std::vector<edi
                 media::Frame frame{stamp,following,output.width,output.height,{}};
                 std::array<const std::vector<uint8_t>*,edit::maxActiveParts> pixels{};
                 for (size_t i = 0; i < interval.count; ++i)
-                    if (readers[i]) pixels[i] = &readers[i]->pixels(stamp,cancel);
+                    if (active[i]) pixels[i] = &active[i]->pixels(stamp,cancel,realtime);
                 if (cancel()) return;
                 frame.rgb = mixImage(steps,pixels,stamp,rgbBytes(output.width,output.height));
                 if (!publish(std::move(frame)) || !playing) return;
             }
             stamp = following;
+            if (realtime && stamp < end-tolerance) prefetch(stamp,2.);
         }
         if (cancel()) return;
     }
@@ -478,31 +556,29 @@ void compositeAudio(const Sources& sources, const std::vector<edit::Part>& parts
     std::map<size_t,std::unique_ptr<AudioReader>> readers;
     int64_t cursor = samples(position);
     const int64_t limit = samples(std::min(duration,end));
-    std::vector<size_t> upcoming;
-    if (continuous) {
-        for (size_t i = 0; i < parts.size() && !cancel(); ++i) {
-            const auto& part = parts[i];
-            if (sources[part.source]->audio && samples(part.end.seconds()) > cursor &&
-                samples(part.start.seconds()) < limit)
-                upcoming.push_back(i);
-        }
-        std::ranges::sort(upcoming,[&](size_t a, size_t b) { return parts[a].start < parts[b].start; });
-    }
+    const auto upcoming = continuous ? partsByStart(parts,cancel,[&](const edit::Part& part) {
+        return sources[part.source]->audio && samples(part.end.seconds()) > cursor &&
+            samples(part.start.seconds()) < limit;
+    }) : std::vector<size_t>{};
     size_t next = 0;
     auto prefetch = [&] {
-        // Current parts precede future ones, so prefetch never displaces a
-        // required reader. Each reader holds at most one waiting PCM block.
-        constexpr int lookahead = sampleRate / 2;
+        // Like the reference player, prepare the next part as soon as a slot
+        // is free, even across a long clip or gap. A time-based lead cannot
+        // cover an expensive source seek. Keep only one future reader, with
+        // one waiting PCM block; current parts always take priority.
+        if (std::ranges::any_of(readers,[&](const auto& entry) {
+            return samples(parts[entry.first].start.seconds()) > cursor;
+        })) return;
         while (next < upcoming.size() && readers.size() < edit::maxActiveParts && !cancel()) {
             const auto index = upcoming[next];
             const auto& part = parts[index];
             const auto start = samples(part.start.seconds());
-            if (start - cursor > lookahead) break;
             ++next;
             const auto begin = std::max(cursor,start);
             const auto stop = std::min(limit,samples(part.end.seconds()));
             if (begin < stop)
-                readers.emplace(index,std::make_unique<AudioReader>(*sources[part.source],part,begin,stop,cancel));
+                readers.emplace(index,std::make_unique<AudioReader>(*sources[part.source],part,begin,stop,cancel,true));
+            if (start > cursor) break;
         }
     };
     const auto startupEnd = cursor + (continuous ? previewAudioStartFrames : 0);

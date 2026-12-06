@@ -60,6 +60,13 @@ before publishing binaries.
 
 ## Checks
 
+For clip-boundary playback investigations, check device starvation as well as
+clock/frame cadence over the complete reported region. Clock advancement alone
+does not establish audible continuity. Test that the next audio reader starts
+before the first block is consumed, including when its clip is several seconds
+away; also verify overlap/cut/gap PCM and cancellation. Numerical PCM and muted
+device checks do not replace physical-device listening.
+
 The comparison scripts use the Python reference checkout. They default to
 `../splicelet` and accept `-ReferenceRoot` on the suite launcher.
 
@@ -136,7 +143,8 @@ It exercises **Edit > Split**, boundary shortcuts, ruler snapping and Alt bypass
 with linked and independent lanes, time entry and focus, wheel zoom and pan,
 Follow, Fit, the scrollbar, rectangle selection across independent lanes,
 selected length and edge scrolling in the QML window. The output folder holds
-an isolated cache and the timeline screenshot.
+an isolated cache and timeline screenshots, including fractional playhead
+positions at two zoom levels.
 
 Run the focused timeline visuals smoke with a short local video with audible audio:
 

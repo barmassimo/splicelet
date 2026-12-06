@@ -83,13 +83,19 @@ source PTS and holds the last frame at interval boundaries. Video fits the canva
 set by the first video source. Each active subtree is mixed before its clip-wide
 fade for the corresponding stream and any crossfade at the parent level. Each blend uses the sibling clips'
 full overlap for its linear weights, including during partial export. PCM gain
-uses absolute project sample indices. Preview keeps audio readers across
-overlaps and prebuffers incoming audible ranges up to half a second ahead,
-including at straight cuts. Current readers take priority within the limit of
-eight readers. Offline export restarts readers at each interval. Both paths
-bound reader buffers.
+uses absolute project sample indices. Preview keeps source readers across
+overlaps and prebuffers incoming ranges, including at straight cuts. It opens
+one future audio reader as soon as a slot is available, matching the reference
+player even across long clips and gaps, and video readers up to two seconds
+ahead of the compositor. Current readers take priority within each lane's
+limit of eight readers. Offline export uses fresh readers for each interval.
+Both paths bound reader buffers.
 Source seek conversion reproduces Python's decimal-seconds-to-PTS truncation,
 avoiding an accidental advance to the following AAC packet at block boundaries.
+For long Matroska audio seeks in preview, a separate demuxer can use video
+cues to find nearby audio index entries. It supplies them to the normal audio
+seek only when they match the indexed audio anchors on both sides. The
+auxiliary scan is bounded and cancellable.
 
 ## Controller and workers
 
@@ -150,11 +156,15 @@ device discards the old samples. Playback at the destination starts with the
 first available PCM block. Video catches up independently. The workers refill
 the bounded queues. Playback follows QAudioSink's processed-sample clock. Muted
 mode and unavailable audio devices use a monotonic wall clock. An edit that
-keeps the transport position keeps this clock and any PCM already submitted to
-the sink. The replacement mix starts at the next unwritten stereo frame.
+affects only completed clips while playing a clip keeps the decoder jobs and
+queued frames and PCM when the remaining parts and project extent match.
+Other edits that keep the transport position keep the clock and any PCM already
+submitted to the sink. The replacement mix starts at the next unwritten stereo frame.
 Video workers can skip RGB conversion for frames whose indexed display
 intervals have ended, while decoding reference frames and retaining the frame
 covering a VFR hold. Offline probe decoding does not enable this recovery.
+Seeking may require decoding forward from an earlier keyframe before the
+requested picture is available.
 
 The sink prefers float PCM, with device-bound int16 conversion as a fallback.
 Mute and attenuation through 100% use the sink. Higher listening gain scales

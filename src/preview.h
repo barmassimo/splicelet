@@ -242,6 +242,8 @@ private:
     bool indexedComposite_ = false;
     double shownPosition_ = 0., indexedDuration_ = 0., indexedCadence_ = 0.;
     std::vector<edit::Part> indexedParts_;
+    std::shared_ptr<const std::vector<edit::Part>> playbackVideoParts_, playbackAudioParts_;
+    double playbackDuration_ = 0.;
     std::vector<double> frameTimes_;
     struct FrameGap { double start, end; qint64 count; };
     std::vector<FrameGap> frameGaps_;
