@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 - 2026-12-06
+
+- Start independent C++ releases. The C++ project's `VERSION` file is the
+  source of its application version. Python remains the comparison reference.
 
 - Provision the native SDK in the C++ checkout from a conda-forge lock with
   SHA-256 hashes. Use the local SDK to build and launch the app and assemble
-  the portable Windows x64 folder with its Qt and FFmpeg runtimes.
+  the portable Windows x64 folder with its Qt and FFmpeg runtimes. C++ test
+  processes use the same local SDK.
 
 ### Added
 
@@ -48,5 +52,3 @@
   nearest indexed position.
 - Ruler seeks and clip double-clicks also snap to nearby boundaries while
   audio and video are linked. Alt bypasses snapping.
-
-No application version increment or published C++ release has been created.

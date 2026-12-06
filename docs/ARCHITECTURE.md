@@ -215,8 +215,8 @@ transport/edit shortcuts. Full screen moves the fitted preview into the full
 window and restores the normal or maximized layout on exit. Help lists the
 current shortcuts. Vertical waveform zoom is stored with the project.
 
-The build reads the local `VERSION` file, which records the version from the
-reference application. CMake captures Git identity only if the C++ project has
+The build reads the application version from the C++ project's `VERSION` file.
+CMake captures Git identity only if the C++ project has
 its own repository metadata. The executable embeds its version label and the
 icon rendered from the SVG by a native Qt build tool. The development launcher
 uses the local Conda SDK. Packaging gathers the application dependencies from

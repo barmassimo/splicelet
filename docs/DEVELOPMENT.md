@@ -44,9 +44,10 @@ does not prevent this CPU-preview build.
 
 Output is `artifacts/build/Release/splicelet-cpp.exe`. Use the launch script or
 root CMD launcher to provide its DLL paths. CMake renders the original SVG with
-Qt at build time and embeds the resulting icon. The local `VERSION` file records
-the application version from `splicelet/__init__.py` in the reference checkout.
-Refresh it from that source only when an application release is requested.
+Qt at build time and embeds the resulting icon. The C++ project's `VERSION`
+file is the source of the application version. Update it for a C++ release
+together with the changelog and tag the release commit as `v<version>`. The
+Python project maintains its own version.
 
 ## Portable packaging
 

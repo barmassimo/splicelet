@@ -33,9 +33,9 @@
   offline resampler lifecycle and encoding settings. Further changes to
   accepted audio/video processing require agreement with the user before
   implementation.
-- Derive the application version from the reference version source. Never
-  bump it without an explicit release request. Keep prototype build
-  identity separate.
+- Use the C++ project's `VERSION` file as the application version source.
+  Update it only for an explicitly requested C++ release. Keep prototype
+  build identity separate.
 - Keep the [migration roadmap](docs/ROADMAP.md) up to date in the same task
   when reference features are implemented, verified, or reprioritized.
 

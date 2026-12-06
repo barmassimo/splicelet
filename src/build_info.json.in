@@ -1,5 +1,5 @@
 {
-  "version": "@REFERENCE_VERSION@",
+  "version": "@APP_VERSION@",
   "commit": "@SOURCE_COMMIT@",
   "modified": @SOURCE_MODIFIED@
 }
