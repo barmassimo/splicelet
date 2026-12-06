@@ -21,6 +21,10 @@ Python interpreter. You can also pass an existing compatible SDK using
 `-DependencyPrefix` on build, launch and packaging. To refresh the local SDK,
 move the old `artifacts/sdk` aside before running the setup again.
 
+Double-click [Build Splicelet Cpp.cmd](../Build%20Splicelet%20Cpp.cmd) to update
+the executable used by `Launch Splicelet Cpp.cmd`. Close the application before
+rebuilding. To build and launch from PowerShell, use the commands below.
+
 ```powershell
 powershell -NoProfile -File scripts/build.ps1
 powershell -NoProfile -File scripts/launch.ps1 -Source '<local media file>'

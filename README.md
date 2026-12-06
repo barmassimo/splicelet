@@ -13,6 +13,10 @@ Requires Visual Studio Community 2026 with x64 C++ and CMake tools and a local
 Qt/FFmpeg SDK. See [SDK setup](docs/DEVELOPMENT.md#local-requirements).
 C++ build and launch use the local SDK without a Splicelet Python checkout.
 
+Double-click [Build Splicelet Cpp.cmd](Build%20Splicelet%20Cpp.cmd) to build the
+local executable, then double-click `Launch Splicelet Cpp.cmd` to open it. Close
+Splicelet before rebuilding.
+
 From this directory in PowerShell:
 
 ```powershell
