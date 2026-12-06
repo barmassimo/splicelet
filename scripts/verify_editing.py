@@ -16,26 +16,9 @@ from bisect import bisect_right
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reference',type=Path,default=ROOT.parent/'splicelet')
-    parser.add_argument('--case',action='append',help='Run only the named case (repeatable).')
-    args=parser.parse_args();reference=args.reference.resolve()
-    sys.path[:0]=[str(reference),str(reference/'scripts'),str(ROOT/'scripts')]
-    from verify import activate_reference_runtime, generate
-    native_env = activate_reference_runtime(reference)
-    import av
-    import numpy as np
-    from PySide6.QtCore import QCoreApplication
-    import splicelet.source as decoding
-    from splicelet.editing import Clips
-    from splicelet.tracks import Tracks
-    from splicelet.sources import catalog_entry
-    from splicelet.exporting import ExportSpec,ExportTask,track_video_graph
-    app=QCoreApplication.instance() or QCoreApplication([])
-    output=ROOT/'artifacts'/('editing-tests-'+time.strftime('%Y%m%d-%H%M%S'))
-    output.mkdir(parents=True,exist_ok=False);fixtures=output/'fixtures';fixtures.mkdir()
-    exe=ROOT/'artifacts/build/Release/splicelet-cpp.exe';ffmpeg=reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
+def editing_cases(ffmpeg, fixtures, selected=None):
+    from verify import generate
+
     video=['-f','lavfi','-i','testsrc2=size=320x180:rate=30:duration=4']
     audio=['-f','lavfi','-i','aevalsrc=0.15*sin(2*PI*440*t)|0.1*sin(2*PI*660*t):s=48000:d=4']
     codec=['-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-g','60','-bf','2','-threads','4']
@@ -55,9 +38,8 @@ def main():
         '-f','lavfi','-i','sine=frequency=997:sample_rate=44100:duration=3'],
         ['-c:v','mpeg4','-q:v','3','-c:a','pcm_s16le'])
     alias=fixtures/'source-alias.mp4'
-    if not args.case or 'safety' in args.case:
+    if not selected or 'safety' in selected:
         os.link(av_path,alias)
-    initial_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.iterdir()}
     split=lambda pos:{'op':'split','position':pos}
     trim=lambda index,side,pos:{'op':'trim','index':index,'side':side,'position':pos}
     select=lambda index,**kw:{'op':'select','index':index,**kw}
@@ -120,6 +102,31 @@ def main():
             {'name':'existing.mp4'},{'name':'existing.mp4'},{'name':'alias.mp4','destination':str(alias)},
             {'name':'race.mp4','race':True},{'name':'cancel-pcm.mp4','cancelAt':.01},{'name':'cancel-encode.mp4','cancelAt':.1}]}),
     ]
+    return cases, av_path, alternate
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--reference',type=Path,default=ROOT.parent/'splicelet')
+    parser.add_argument('--case',action='append',help='Run only the named case (repeatable).')
+    args=parser.parse_args();reference=args.reference.resolve()
+    sys.path[:0]=[str(reference),str(reference/'scripts'),str(ROOT/'scripts')]
+    from verify import activate_reference_runtime
+    native_env = activate_reference_runtime(reference)
+    import av
+    import numpy as np
+    from PySide6.QtCore import QCoreApplication
+    import splicelet.source as decoding
+    from splicelet.editing import Clips
+    from splicelet.tracks import Tracks
+    from splicelet.sources import catalog_entry
+    from splicelet.exporting import ExportSpec,ExportTask,track_video_graph
+    app=QCoreApplication.instance() or QCoreApplication([])
+    output=ROOT/'artifacts'/('editing-tests-'+time.strftime('%Y%m%d-%H%M%S'))
+    output.mkdir(parents=True,exist_ok=False);fixtures=output/'fixtures';fixtures.mkdir()
+    exe=ROOT/'artifacts/build/Release/splicelet-cpp.exe';ffmpeg=reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
+    cases, av_path, alternate = editing_cases(ffmpeg, fixtures, args.case)
+    initial_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.iterdir()}
     report={'passed':True,'cases':{},'limitations':['Synthetic SDR media; no perceptual listening or clean-machine distribution validation.']}
     def snapshot(tracks):
         model=tracks.video

@@ -1133,10 +1133,28 @@ int main(int argc, char** argv) {
                     } else if (phase==34 && !preview.busy()) {
                         if (preview.clips().size()!=1 || preview.selectionCount()!=1)
                             throw std::runtime_error("Join shortcut did not select a single joined clip.");
+                        auto revealFadeControl = [](QQuickItem* control, const QPointF& point) {
+                            auto* viewport = control->parentItem();
+                            while (viewport && viewport->metaObject()->indexOfProperty("contentY") < 0)
+                                viewport = viewport->parentItem();
+                            if (!viewport) throw std::runtime_error("The Properties panel is not scrollable.");
+                            const auto position = control->mapToItem(viewport, point);
+                            if (!viewport->contains(position)) {
+                                const auto origin = viewport->property("originY").toDouble();
+                                const auto limit = std::max(origin, origin +
+                                    viewport->property("contentHeight").toDouble() - viewport->height());
+                                const auto offset = viewport->property("contentY").toDouble();
+                                viewport->setProperty("contentY", std::clamp(
+                                    offset + position.y() - viewport->height()/2, origin, limit));
+                            }
+                            if (!viewport->contains(control->mapToItem(viewport, point)))
+                                throw std::runtime_error("A fade control is outside the Properties viewport.");
+                            return control->mapToScene(point).toPoint();
+                        };
                         auto editFade = [&](const QString& name, std::initializer_list<Qt::Key> keys) {
                             auto* field = findVisual(window->contentItem(),name);
                             if (!field || !field->isVisible()) throw std::runtime_error("Fade field is missing.");
-                            const auto center = field->mapToScene(QPointF(field->width()/2,field->height()/2)).toPoint();
+                            const auto center = revealFadeControl(field, {field->width()/2,field->height()/2});
                             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center);
                             QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
                             for (auto key : keys) QTest::keyClick(window,key);
@@ -1149,7 +1167,7 @@ int main(int argc, char** argv) {
                         editFade("audioFadeOut",{Qt::Key_0,Qt::Key_Period,Qt::Key_0,Qt::Key_1});
                         auto* slider = findVisual(window->contentItem(),"videoFadeOutSlider");
                         if (!slider || !slider->isVisible()) throw std::runtime_error("Fade slider is missing.");
-                        const auto press = slider->mapToScene(QPointF(slider->width()/4,slider->height()/2)).toPoint();
+                        const auto press = revealFadeControl(slider, {slider->width()/4,slider->height()/2});
                         const auto drag = slider->mapToScene(QPointF(slider->width()*.65,slider->height()/2)).toPoint();
                         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);
                         QTest::mouseMove(window,drag);

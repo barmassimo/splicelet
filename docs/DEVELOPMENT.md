@@ -85,15 +85,35 @@ For a native self-test with the C++ SDK:
 & .\artifacts\build\Release\splicelet-cpp.exe --self-test
 ```
 
-The optional comparison scripts use the Python reference checkout. They
-default to `../splicelet` and accept `-ReferenceRoot` on the suite launcher.
-The C++ executable uses the local SDK throughout the suite. The comparison
-scripts use the reference checkout's `video-tech` runtime for the Python editor
-and its FFmpeg.
+The full suite compares the current C++ build with a frozen portable release.
+It selects the highest versioned `vX.Y.Z-test-baseline` tag reachable from
+`HEAD`. Prepare the portable once, then run the suite explicitly.
 
 ```powershell
+powershell -NoProfile -File scripts/prepare-test-baseline.ps1
 powershell -NoProfile -File scripts/run-tests.ps1
 ```
+
+Pass `-BaselineTag v2.0.0-test-baseline` to either command to select a
+specific tag. Preparation builds the tagged source and its locked SDK in
+`artifacts/`. It reuses the local SDK when the lock matches. To freeze an
+existing clean portable built at the tagged commit, pass its directory as
+`-PortablePath`. The frozen portable and SHA-256 manifest are stored under
+`artifacts/test-baselines/<tag>/`. The runner verifies them before the
+comparison.
+
+The comparison uses identical synthetic input for both versions and checks
+decoder timestamps, frames and PCM, edit states, navigation and decoded
+MP4 outputs. The current build runs the native self-test, Join and GUI
+smoke checks. The C++ Conda environment provides the test interpreter. The
+portable runs with its bundled Qt and FFmpeg.
+
+### Historical comparison with Python
+
+Run `scripts/run-tests.ps1 -PythonReference` to compare the two implementations.
+The checkout defaults to `../splicelet`. Specify `-ReferenceRoot` to select
+another checkout. Its `video-tech` environment supplies the Python editor and
+its FFmpeg, while the C++ executable uses its local SDK.
 
 This runs native sample-rounding/irregular-PTS/exact-time checks, then compares C++ and the
 unchanged Python decoder in isolated subprocesses. It verifies the reference
@@ -130,6 +150,14 @@ destinations and hardlink aliases, destination races, cancellation during PCM an
 encoding, source integrity and temporary cleanup. The filesystem must support
 hardlinks. The differential suite covers the common editing behavior. The C++ Join suite
 checks compound effects separately.
+
+The first baseline, `v2.0.0-test-baseline`, points to the 2.0.0 release commit.
+The complete qualification suite passed against Python commit
+`b808ce259ca12395039e862ac3f2f443923b28bb` with the compact Join smoke test
+corrected to scroll its controls into view. Promote future baselines by
+qualifying the candidate with the full suite and creating a new annotated
+versioned tag that records the comparison reference. Keep earlier tags at
+their original commits.
 
 For a focused comparison, configure the C++ SDK and invoke the comparison
 with the reference checkout's Python interpreter.
