@@ -103,6 +103,12 @@ grids independently of clip placement. Cancellation drops queued files and
 retains completed imports. Undo of a removal validates the cached file identity
 before making the source visible again.
 
+The transport frame counter uses the video lane's retained source-grid entries
+and the boundaries of occupied composition intervals. Audio-only source grids
+contain decoded block anchors. Empty intervals use the synthetic black-frame
+cadence and are represented compactly. The counter updates from the published
+frame position and does not participate in editing, decoding or export.
+
 Project files use versioned JSON with exact rational times and a C++ format
 identifier. Saves publish atomically. Clip names are optional in version 1.
 The import worker stages an open by checking source identities and preparing
@@ -141,7 +147,12 @@ while decoding reference frames and retaining the frame covering a VFR hold.
 Offline probe decoding does not enable this recovery behavior.
 
 The sink prefers float PCM, with device-bound int16 conversion as a fallback.
-Volume is sink attenuation from 0 to 100%; it does not alter decoded PCM.
+Mute and attenuation through 100% use the sink. Higher listening gain scales
+and clips only the PCM written to the device. Partial writes preserve any
+unfinished sample. The L/R meter measures the acknowledged PCM before listening
+gain and consumes bounded peak blocks against the sink's processed-sample clock.
+It clears on transport resets. Listening volume is stored in the project and
+mute is session-local.
 
 ## Export and source protection
 
@@ -179,7 +190,9 @@ are QML view state. Boundary jumps use the active lane's model edges, and the
 selected length merges occupied intervals across the selected clips. Model
 notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate
-transport/edit shortcuts. Vertical waveform zoom is stored with the project.
+transport/edit shortcuts. Full screen moves the fitted preview into the full
+window and restores the normal or maximized layout on exit. Help lists the
+current shortcuts. Vertical waveform zoom is stored with the project.
 
 The build reads the application version from the reference checkout. CMake
 captures Git identity only if the C++ project has its own repository metadata;

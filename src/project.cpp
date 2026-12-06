@@ -174,6 +174,10 @@ Document read(const QString& path) {
         document.waveformGain = root["waveformGain"].toDouble();
         if (!(document.waveformGain >= 1. && document.waveformGain <= 256.)) invalid();
     }
+    if (root.contains("volume")) {
+        document.volume = root["volume"].toDouble(-1.);
+        if (!(document.volume >= 0. && document.volume <= 2.)) invalid();
+    }
     document.sources = decodeList(root["sources"],decodeSource);
     document.sourceOrder = decodeList(root["sourceOrder"],[](const QJsonValue& item) {
         return size_t(unsignedInteger(item));
@@ -198,6 +202,7 @@ void write(const QString& path, const Document& document) {
     if (state.audioClips) timeline["audio"] = encodeList(*state.audioClips,encodeClip);
     const QJsonObject root{{"format","splicelet-cpp"}, {"version",1}, {"timeline",timeline},
         {"waveformGain",document.waveformGain},
+        {"volume",document.volume},
         {"sources",encodeList(document.sources,encodeSource)},
         {"sourceOrder",encodeList(document.sourceOrder,[](size_t id) { return QString::number(qulonglong(id)); })}};
     const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);

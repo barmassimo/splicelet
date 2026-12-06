@@ -28,10 +28,21 @@
   cache and per-project waveform zoom.
 - Optional sample-peak audio normalization in MP4 export, with a shared stereo
   gain or independent channel gains.
+- Stereo playback peak meter, mute with volume recall, and per-project listening
+  volume up to 200%.
+- Full-screen preview with F11 and double-click, and a Help shortcuts dialog.
+- Reference-style panel, timeline and transport layout, including an indexed
+  frame counter, filename-only recent-project entries and scope-specific export
+  filenames. Split is available from the Edit menu, the scissors button and S.
 
 ### Fixed
 
 - Source seeks reproduce Python's decimal-to-PTS truncation at AAC block edges,
-  avoiding an unintended skipped packet after a cut.
+  avoiding an unintended skipped packet after a split.
+- Frame-step keys prefer the typed symbol on keyboard layouts where shifted
+  `>` reports the same physical key as `<`. Five-second jumps choose the
+  nearest indexed position.
+- Ruler seeks and clip double-clicks also snap to nearby boundaries while
+  audio and video are linked. Alt bypasses snapping.
 
 No application version increment or published C++ release has been created.

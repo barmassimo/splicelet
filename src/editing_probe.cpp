@@ -1,5 +1,6 @@
 #include "editing_probe.h"
 #include "exporting.h"
+#include "listening_audio.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -85,6 +86,33 @@ int editingSelfTest() {
     if (independent.move(1,0.,edit::Lane::Video,true) || independent.state().clips != before.clips ||
         independent.state().audioClips != before.audioClips || !independent.undo() ||
         independent.state().clips.size() != 1 || independent.state().audioClips->size() != 1) return 22;
+
+    std::array<float, 4> raw{.5f, -.25f, -.75f, .125f};
+    auto device = raw;
+    listening::boost({reinterpret_cast<char*>(device.data()), sizeof(device)}, false, 2.);
+    if (device != std::array<float, 4>{1.f, -.5f, -1.f, .25f}) return 23;
+    std::array<int16_t, 4> integers{16384, -8192, -20000, 4000};
+    auto integerBytes = std::span(reinterpret_cast<char*>(integers.data()), sizeof(integers));
+    listening::Meter meter;
+    meter.append(integerBytes.first(3), true);
+    meter.append(integerBytes.subspan(3, 1), true);
+    meter.update(0.);
+    if (meter.levels()[0] != -60.) return 24;
+    meter.update(1. / 48000.);
+    if (std::abs(meter.levels()[0] - 20. * std::log10(.5)) > 1e-8 ||
+        std::abs(meter.levels()[1] - 20. * std::log10(.25)) > 1e-8) return 25;
+    listening::boost(integerBytes, true, 2.);
+    if (integers != std::array<int16_t, 4>{32767, -16384, -32768, 8000}) return 26;
+    meter.reset();
+    meter.append({reinterpret_cast<const char*>(raw.data()), sizeof(raw)}, false);
+    meter.update(.01);
+    const auto peak = meter.peaks();
+    meter.update(.4);
+    if (meter.peaks() != peak || !(meter.levels()[0] < peak[0])) return 27;
+    meter.update(.8);
+    if (!(meter.peaks()[0] < peak[0])) return 28;
+    meter.reset();
+    if (meter.levels() != listening::Levels{-60., -60.} || meter.peaks() != meter.levels()) return 29;
     return 0;
 }
 int editingProbe(const QString& path,const QString& scriptPath,const QString& output) {

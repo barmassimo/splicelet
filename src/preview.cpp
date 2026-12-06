@@ -11,9 +11,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <ranges>
 
 namespace {
 edit::Lane track(int lane) { return lane == 1 ? edit::Lane::Audio : edit::Lane::Video; }
+
+qint64 blackFramesBefore(double start, double end, double cadence,
+                        qint64 limit = std::numeric_limits<qint64>::max()) {
+    const auto offsets = std::views::iota(qint64{0},limit);
+    const auto boundary = std::ranges::partition_point(offsets,[&](qint64 index) {
+        return start+double(index)/cadence < end;
+    });
+    return qint64(boundary-offsets.begin());
+}
 
 struct PreparedSource {
     std::shared_ptr<media::Index> index;
@@ -70,13 +81,13 @@ void FrameProvider::put(QImage image) { QMutexLocker lock(&mutex_); image_ = std
 
 Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirectory, QObject* parent)
     : QObject(parent), provider_(provider), indexCacheDirectory_(std::move(indexCacheDirectory)),
-      visuals_(QFileInfo(indexCacheDirectory_).dir().filePath("visuals")), muted_(muted) {
+      visuals_(QFileInfo(indexCacheDirectory_).dir().filePath("visuals")), outputDisabled_(muted) {
     importThread_ = std::jthread([this](std::stop_token stop) { runImport(stop); });
     videoThread_ = std::jthread([this](std::stop_token stop) { runDecoder(false,stop); });
     audioThread_ = std::jthread([this](std::stop_token stop) { runDecoder(true,stop); });
     connect(&timer_, &QTimer::timeout, this, &Preview::tick);
     timer_.start(10);
-    audioStatus_ = muted_ ? "Muted (wall clock)" : "No source";
+    audioStatus_ = outputDisabled_ ? "Muted (wall clock)" : "No source";
     recentProjects_ = QSettings().value("recentProjects").toStringList().mid(0,10);
     connect(this,&Preview::exportChanged,this,&Preview::changed);
     connect(this,&Preview::editChanged,this,&Preview::dirtyChanged);
@@ -129,7 +140,8 @@ QVariantList Preview::importedSources() const {
         const auto& source = *sources_[id];
         const QFileInfo file(QString::fromStdString(source.path));
         result.append(QVariantMap{{"index",int(id)},{"name",file.fileName()},{"path",file.filePath()},
-            {"detail",source.video ? QString("%1 × %2").arg(source.width).arg(source.height) : QString("Audio")},
+            {"detail",source.video ? QString("%1 × %2").arg(source.width).arg(source.height) : QString("Audio · black video")},
+            {"kind",source.video ? "Video" : "Audio"},
             {"durationText",formatTime(timeline_->sourceDuration(id).seconds())}});
     }
     return result;
@@ -139,11 +151,79 @@ QString Preview::formatTime(double seconds) const {
     return QString("%1:%2:%3.%4").arg(ms/3600000,2,10,QChar('0')).arg(ms/60000%60,2,10,QChar('0'))
         .arg(ms/1000%60,2,10,QChar('0')).arg(ms%1000,3,10,QChar('0'));
 }
+void Preview::setStatus(QString message, bool error) {
+    status_ = std::move(message);
+    statusError_ = error;
+}
+void Preview::updateFrameIndex(const std::vector<edit::Part>& parts) {
+    const double extent = duration();
+    const bool composite = sources_.size() > 1 || montage::composed(parts,edit::Lane::Video);
+    const double cadence = composite ? montage::canvas(sources_).fps : source_->fps;
+    const double gapTolerance = composite ? 1e-9 : 1e-6;
+    const auto sameTiming = [](const edit::Part& a, const edit::Part& b) {
+        return a.start == b.start && a.end == b.end && a.range == b.range && a.source == b.source;
+    };
+    if (extent == indexedDuration_ && cadence == indexedCadence_ && composite == indexedComposite_ &&
+        std::ranges::equal(parts,indexedParts_,sameTiming)) return;
+    indexedDuration_ = extent;
+    indexedCadence_ = cadence;
+    indexedComposite_ = composite;
+    indexedParts_ = parts;
+    frameTimes_.clear();
+    frameGaps_.clear();
+    for (const auto& part : parts) {
+        const auto& grid = timeline_->edges(edit::Clip{.source = part.source});
+        const double offset = part.start.seconds()-part.sourceStart.seconds();
+        for (auto index = part.range.first; index < part.range.end; ++index)
+            frameTimes_.push_back(grid[index].seconds()+offset);
+    }
+    if (hasClips()) {
+        for (const auto& interval : montage::intervals(parts,extent)) {
+            const double start = interval.start.seconds(), end = interval.end.seconds();
+            if (interval.count) {
+                frameTimes_.push_back(start);
+            } else if (end > start+gapTolerance) {
+                // Black intervals have a synthetic cadence. Keep the sequence
+                // compact even when a project contains a very long empty gap.
+                frameGaps_.push_back({start,end,blackFramesBefore(start,end-gapTolerance,cadence)});
+            }
+        }
+    }
+    if (!std::ranges::is_sorted(frameTimes_)) std::ranges::sort(frameTimes_);
+    frameTimes_.erase(std::unique(frameTimes_.begin(),frameTimes_.end(),[](double a, double b) {
+        return b-a <= 1e-6;
+    }),frameTimes_.end());
+    Q_EMIT frameLabelChanged();
+}
+QString Preview::frameLabel() const {
+    const double time = shownPosition_+1e-6;
+    qint64 count = qint64(frameTimes_.size());
+    qint64 current = std::upper_bound(frameTimes_.begin(),frameTimes_.end(),time)-frameTimes_.begin();
+    for (const auto& gap : frameGaps_) {
+        if (gap.count >= std::numeric_limits<qint64>::max()-count) return {};
+        count += gap.count;
+        if (time >= gap.end) current += gap.count;
+        else if (time >= gap.start)
+            current += blackFramesBefore(gap.start,time,indexedCadence_,gap.count);
+    }
+    return count ? QString("Frame %1 / %2").arg(std::max<qint64>(1,current)).arg(count) : QString{};
+}
 void Preview::setVolume(double value) {
     if (!std::isfinite(value)) return;
-    volume_ = std::clamp(value,0.,1.);
-    if (sink_) sink_->setVolume(static_cast<float>(volume_));
-    Q_EMIT changed();
+    value = std::clamp(value, 0., 2.);
+    if (volume_ == value) return;
+    volume_ = value;
+    updateSinkVolume();
+    Q_EMIT listeningChanged();
+    Q_EMIT dirtyChanged();
+}
+void Preview::toggleMute() {
+    muted_ = !muted_;
+    updateSinkVolume();
+    Q_EMIT listeningChanged();
+}
+void Preview::updateSinkVolume() {
+    if (sink_) sink_->setVolume(muted_ ? 0.f : float(std::min(1., volume_)));
 }
 bool Preview::hasSourcePath(const QString& path) const {
     return timeline_ && std::ranges::any_of(timeline_->sourceOrder(),[&](size_t id) {
@@ -173,7 +253,7 @@ bool Preview::startNextImport() {
     importQueue_.pop_front();
     const auto generation = ++importGeneration_;
     importing_ = true; progress_ = 0;
-    status_ = "Indexing: " + QFileInfo(importPath_).fileName();
+    setStatus("Indexing: " + QFileInfo(importPath_).fileName());
     { std::lock_guard lock(mutex_); importJob_ = ImportJob{generation, importPath_.toStdString()}; }
     condition_.notify_all();
     return true;
@@ -181,7 +261,7 @@ bool Preview::startNextImport() {
 void Preview::finishImport(const QString& message) {
     if (!startNextImport()) {
         importing_ = false; importPath_.clear();
-        status_ = importErrors_.isEmpty() ? message : importErrors_.join(" | ");
+        setStatus(importErrors_.isEmpty() ? message : importErrors_.join(" | "),!importErrors_.isEmpty());
         importErrors_.clear();
     }
     Q_EMIT changed();
@@ -191,7 +271,7 @@ void Preview::cancelImport() {
     ++importGeneration_;
     { std::lock_guard lock(mutex_); importJob_.reset(); }
     importQueue_.clear(); importPath_.clear(); importErrors_.clear();
-    status_ = openingProject_ ? "Project opening cancelled." : "Import cancelled.";
+    setStatus(openingProject_ ? "Project opening cancelled." : "Import cancelled.");
     importing_ = false; openingProject_ = false; progress_ = 0;
     condition_.notify_all(); Q_EMIT changed();
 }
@@ -208,7 +288,7 @@ void Preview::rememberProject(const QUrl& url) {
     Q_EMIT projectChanged();
 }
 void Preview::showProjectError(const QString& message) {
-    status_ = message;
+    setStatus(message,true);
     Q_EMIT changed();
     Q_EMIT projectError(message);
 }
@@ -223,6 +303,7 @@ bool Preview::saveProject(const QUrl& url) {
         project::Document document;
         document.timeline = timeline_->state();
         document.waveformGain = waveformGain_;
+        document.volume = volume_;
         document.sourceOrder = timeline_->sourceOrder();
         const std::set<size_t> visible(document.sourceOrder.begin(),document.sourceOrder.end());
         const std::filesystem::path destination(file.absoluteFilePath().toStdWString());
@@ -253,8 +334,9 @@ bool Preview::saveProject(const QUrl& url) {
         project::write(file.absoluteFilePath(),document);
         timeline_->markSaved();
         savedWaveformGain_ = waveformGain_;
+        savedVolume_ = volume_;
         rememberProject(QUrl::fromLocalFile(QFileInfo(file.absoluteFilePath()).canonicalFilePath()));
-        status_ = "Saved project: " + file.fileName();
+        setStatus("Saved project: " + file.fileName());
         Q_EMIT editChanged();
         Q_EMIT changed();
         return true;
@@ -278,7 +360,7 @@ void Preview::openProject(const QUrl& url) {
     openingProject_ = true;
     importing_ = true;
     progress_ = 0;
-    status_ = "Opening project: " + file.fileName();
+    setStatus("Opening project: " + file.fileName());
     { std::lock_guard lock(mutex_); importJob_ = ImportJob{id,path.toStdString(),true}; }
     condition_.notify_all();
     Q_EMIT changed();
@@ -320,14 +402,17 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             std::move(document.sourceOrder),std::move(document.timeline));
         if (stale()) return;
         const auto ms = elapsed.elapsed();
-        QMetaObject::invokeMethod(this, [this,id=job.generation,path,ms,timeline=std::move(timeline),gain=document.waveformGain,
+        QMetaObject::invokeMethod(this, [this,id=job.generation,path,ms,timeline=std::move(timeline),
+            gain=document.waveformGain,volume=document.volume,
             indexes=std::move(indexes),identities=std::move(identities)]() mutable {
             if (id != importGeneration_ || closed_) return;
             timeline_ = std::move(timeline);
+            indexedDuration_ = -1.;
             sources_ = std::move(indexes);
             sourceIdentities_ = std::move(identities);
             source_ = sources_.front();
             waveformGain_ = savedWaveformGain_ = gain;
+            volume_ = savedVolume_ = volume;
             importing_ = false;
             openingProject_ = false;
             progress_ = 1;
@@ -335,10 +420,11 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             setupSink();
             request(0,false);
             rememberProject(QUrl::fromLocalFile(path));
-            status_ = "Opened project: " + QFileInfo(path).fileName();
+            setStatus("Opened project: " + QFileInfo(path).fileName());
             Q_EMIT timelineViewReset();
             Q_EMIT sourcesChanged();
             Q_EMIT waveformGainChanged();
+            Q_EMIT listeningChanged();
             Q_EMIT editChanged();
             Q_EMIT changed();
         }, Qt::QueuedConnection);
@@ -466,12 +552,15 @@ void Preview::runDecoder(bool audio, std::stop_token stop) {
 }
 void Preview::stopSink() {
     if (sink_) sink_->reset();
-    io_ = nullptr; audioPending_.clear(); started_ = false;
+    io_ = nullptr; audioPending_.clear(); boostedAudio_.clear(); started_ = false;
+    meter_.reset();
+    meterTime_ = 0.;
+    Q_EMIT meterChanged();
 }
 void Preview::setupSink() {
     stopSink(); sink_.reset();
-    audioStatus_ = muted_ ? "Muted (wall clock)" : "No audio output (wall clock)";
-    if (!hasAudio() || muted_) return;
+    audioStatus_ = outputDisabled_ ? "Muted (wall clock)" : "No audio output (wall clock)";
+    if (!hasAudio() || outputDisabled_) return;
     const auto device = QMediaDevices::defaultAudioOutput();
     if (device.isNull()) return;
     QAudioFormat format; format.setSampleRate(48000); format.setChannelCount(2); format.setSampleFormat(QAudioFormat::Float);
@@ -480,7 +569,7 @@ void Preview::setupSink() {
     if (!device.isFormatSupported(format)) return;
     sink_ = std::make_unique<QAudioSink>(device,format);
     sink_->setBufferSize(48000 * 2 * (int16_ ? 2 : 4) / 5);
-    sink_->setVolume(static_cast<float>(volume_));
+    updateSinkVolume();
     audioStatus_ = int16_ ? "Stereo 48 kHz / int16" : "Stereo 48 kHz / float";
 }
 void Preview::request(double position, bool playing) {
@@ -490,9 +579,10 @@ void Preview::request(double position, bool playing) {
     stopSink();
     position_ = std::clamp(position,0.,duration());
     base_ = position_; playing_ = playing&&hasClips(); buffering_ = hasClips(); seekTimer_.start();
-    status_ = playing ? "Buffering..." : "Seeking...";
+    setStatus(playing ? "Buffering..." : "Seeking...");
     const bool renderAudio = hasAudio() && playing_ && sink_;
     auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
+    updateFrameIndex(*parts);
     auto audioParts = renderAudio && !lanesLinked()
         ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
     { std::lock_guard lock(mutex_);
@@ -520,6 +610,18 @@ void Preview::seek(double position) {
     if (position < duration()) position = timeline_->snap(position);
     request(position,playing_);
 }
+void Preview::jump(double seconds) {
+    if (!hasClips() || importing_) return;
+    const double target = std::clamp(position_+seconds,0.,duration());
+    if (target >= duration()) {
+        request(timeline_->step(duration(),-1),playing_);
+        return;
+    }
+    const double before = timeline_->snap(target);
+    const double after = timeline_->step(before,1);
+    const double nearest = after > before && after-target < target-before ? after : before;
+    request(nearest,playing_ && nearest < duration());
+}
 void Preview::step(int direction) {
     if (!source_ || importing_) return;
     request(timeline_->step(position_,direction),false);
@@ -538,7 +640,7 @@ bool Preview::seekText(const QString& text) {
         seek(seconds);
         return true;
     }
-    status_ = "Invalid time. Use hh:mm:ss.mmm or seconds with a decimal point.";
+    setStatus("Invalid time. Use hh:mm:ss.mmm or seconds with a decimal point.",true);
     Q_EMIT changed();
     return false;
 }
@@ -552,10 +654,14 @@ QVariantMap Preview::selectionRange() const {
     return {{"start", range ? range->first : 0.}, {"end", range ? range->second : duration()}};
 }
 QVariantList Preview::clipItems(edit::Lane lane) const {
-    QVariantList result;if(!timeline_)return result;
-    for(const auto& c:timeline_->state().forLane(lane))result.append(QVariantMap{{"id",QString::number(c.id)},
-        {"start",c.start.seconds()},{"end",timeline_->end(c).seconds()},{"selected",timeline_->state().selected.contains(c.id)},
-        {"name",clipName(c)}});
+    QVariantList result;
+    if (!timeline_) return result;
+    for (const auto& clip : timeline_->state().forLane(lane)) {
+        const double start = clip.start.seconds(), end = timeline_->end(clip).seconds();
+        result.append(QVariantMap{{"id",QString::number(clip.id)},{"start",start},{"end",end},
+            {"selected",timeline_->state().selected.contains(clip.id)},{"name",clipName(clip)},
+            {"rangeText",formatTime(start) + " → " + formatTime(end)}});
+    }
     return result;
 }
 void Preview::setWaveformGain(double gain) {
@@ -589,10 +695,18 @@ QVariantList Preview::gapItems(edit::Lane lane) const {
     return result;
 }
 void Preview::edited(bool success) {
-    if(!success){status_="No change: choose a valid clip, cut position or gap.";Q_EMIT changed();return;}
+    if(!success){setStatus("No change: choose a valid clip, split position or gap.",true);Q_EMIT changed();return;}
     request(std::min(position_,duration()),playing_);Q_EMIT editChanged();
 }
-void Preview::cut() {if(timeline_&&!busy())try{edited(timeline_->split(position_));}catch(const std::exception& e){status_=QString::fromUtf8(e.what());Q_EMIT changed();}}
+void Preview::split() {
+    if (!timeline_ || busy()) return;
+    try {
+        edited(timeline_->split(position_));
+    } catch (const std::exception& error) {
+        setStatus(QString::fromUtf8(error.what()),true);
+        Q_EMIT changed();
+    }
+}
 QVariantMap Preview::selectedFades() const {
     const auto* clip = timeline_ ? timeline_->singleSelection() : nullptr;
     if (!clip) return {};
@@ -621,7 +735,7 @@ void Preview::setClipName(const QString& clipId, const QString& text) {
     if (!timeline_ || importing_ || !ok) return;
     const auto name = text.trimmed();
     if (!project::validClipName(name)) {
-        status_ = "Clip names must be a single line of at most 120 characters.";
+        setStatus("Clip names must be a single line of at most 120 characters.",true);
         Q_EMIT changed();
         return;
     }
@@ -631,12 +745,12 @@ void Preview::unlinkAudio() {
     if (!hasAudio() || !hasClips() || busy() || !lanesLinked()) return;
     try {
         if (timeline_->unlink()) {
-            status_ = "Audio unlinked. Edit audio and video independently.";
+            setStatus("Audio unlinked. Edit audio and video independently.");
             Q_EMIT editChanged();
             Q_EMIT changed();
         }
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
     }
 }
@@ -645,7 +759,7 @@ void Preview::joinSelected() {
     try {
         edited(timeline_->join());
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
     }
 }
@@ -657,7 +771,7 @@ void Preview::setSelectedFade(const QString& clipId, bool video, bool fadeIn, do
         const std::optional<double> value = seconds;
         if (timeline_->setFades(lane,fadeIn ? value : std::nullopt,fadeIn ? std::nullopt : value)) edited(true);
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
     }
 }
@@ -689,7 +803,7 @@ void Preview::trimClip(int index, bool left, double position, int lane) {
     try {
         if (timeline_->trim(size_t(index), left ? edit::Edge::Left : edit::Edge::Right, position,track(lane))) edited(true);
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
     }
 }
@@ -699,11 +813,11 @@ void Preview::moveClip(int index, double position, int lane) {
         if (timeline_->move(size_t(index),position,track(lane))) {
             edited(true);
         } else {
-            status_ = "Cannot move the selection here. Select consecutive clips in each lane and check the overlaps.";
+            setStatus("Cannot move the selection here. Select consecutive clips in each lane and check the overlaps.",true);
             Q_EMIT changed();
         }
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
     }
 }
@@ -714,9 +828,9 @@ void Preview::duplicateClipAt(int index, double position, int lane) {
             edited(true);
             return;
         }
-        status_ = "Cannot duplicate here. Select consecutive clips in each lane and check the overlaps.";
+        setStatus("Cannot duplicate here. Select consecutive clips in each lane and check the overlaps.",true);
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
     }
     Q_EMIT changed();
 }
@@ -729,9 +843,9 @@ void Preview::duplicateSelected() {
             edited(true);
             return;
         }
-        status_ = "Cannot duplicate: choose one clip with enough adjacent space.";
+        setStatus("Cannot duplicate: choose one clip with enough adjacent space.",true);
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
     }
     Q_EMIT changed();
 }
@@ -744,7 +858,7 @@ bool Preview::addSpace(bool atStart, const QString& seconds) {
         edited(true);
         return true;
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
         Q_EMIT changed();
         return false;
     }
@@ -762,7 +876,7 @@ void Preview::removeGap(int index,int lane) {
                 edited(true);
             }
         } catch (const std::exception& error) {
-            status_ = QString::fromUtf8(error.what());
+            setStatus(QString::fromUtf8(error.what()),true);
             Q_EMIT changed();
         }
     }
@@ -781,9 +895,9 @@ void Preview::placeSource(int source, std::optional<double> position, edit::Lane
             edited(true);
             return;
         }
-        status_ = "Cannot place source here. Both lanes need free space or a valid partial overlap.";
+        setStatus("Cannot place source here. Both lanes need free space or a valid partial overlap.",true);
     } catch (const std::exception& error) {
-        status_ = QString::fromUtf8(error.what());
+        setStatus(QString::fromUtf8(error.what()),true);
     }
     Q_EMIT changed();
 }
@@ -800,9 +914,9 @@ void Preview::removeSource(int source) {
         if (hadAudio != hasAudio()) setupSink();
         edited(true);
         Q_EMIT sourcesChanged();
-        status_ = "Source removed from the project.";
+        setStatus("Source removed from the project.");
     } else {
-        status_ = "Remove all timeline clips and trim reserves that use this source first.";
+        setStatus("Remove all timeline clips and trim reserves that use this source first.",true);
     }
     Q_EMIT changed();
 }
@@ -817,7 +931,7 @@ void Preview::applyHistory(bool redo) {
             const auto reason = !identity ? "The source is unavailable."
                 : *identity != sourceIdentities_[*source] ? "The file has changed since import."
                 : "Remove the newer import of this file first.";
-            status_ = "Cannot restore " + QFileInfo(path).fileName() + ": " + reason;
+            setStatus("Cannot restore " + QFileInfo(path).fileName() + ": " + reason,true);
             Q_EMIT changed();
             return;
         }
@@ -830,17 +944,31 @@ void Preview::applyHistory(bool redo) {
     edited(true);
     if (source) {
         Q_EMIT sourcesChanged();
-        status_ = redo ? "Source removed from the project." : "Source restored to the project.";
+        setStatus(redo ? "Source removed from the project." : "Source restored to the project.");
         Q_EMIT changed();
     }
 }
 void Preview::undo() { applyHistory(false); }
 void Preview::redo() { applyHistory(true); }
 void Preview::cancelExport() {std::lock_guard lock(finalizeLock_);exportCancelled_=true;}
-QUrl Preview::suggestedExportUrl() const {
+QUrl Preview::exportFileUrl(bool selected) const {
     if (!loaded()) return {};
     QFileInfo file(QString::fromStdString(primarySource()->path));
-    return QUrl::fromLocalFile(file.dir().filePath(file.completeBaseName()+"_exported.mp4"));
+    QString suffix = timeline_->sourceOrder().size() == 1 ? "_exported" : "_export";
+    if (selected && selectionCount()) {
+        const auto& state = timeline_->state();
+        const auto other = state.active == edit::Lane::Video ? edit::Lane::Audio : edit::Lane::Video;
+        for (const auto lane : {state.active,other}) {
+            const auto& clips = state.forLane(lane);
+            const auto chosen = std::ranges::find_if(clips,[&](const edit::Clip& clip) {
+                return state.selected.contains(clip.id);
+            });
+            if (chosen == clips.end()) continue;
+            suffix = QString("_clip-%1").arg(chosen-clips.begin()+1);
+            break;
+        }
+    }
+    return QUrl::fromLocalFile(file.dir().filePath(file.completeBaseName()+suffix+".mp4"));
 }
 void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,double level,bool independent) {
     if(exporting_||importing_||!hasClips()||!destination.isLocalFile())return;
@@ -854,7 +982,8 @@ void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,doub
         if (!lanesLinked()) spec.audioParts = timeline_->parts(edit::Lane::Audio);
         spec.activeSources = timeline_->sourceOrder();
         if(exportThread_.joinable())exportThread_.join();
-        exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatus_="Preparing export...";Q_EMIT exportChanged();
+        exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatusError_=false;
+        exportStatus_="Preparing export...";Q_EMIT exportChanged();
         auto executable=qEnvironmentVariable("SPLICELET_FFMPEG");
         exportThread_=std::jthread([this,spec,path,executable] {
             QElapsedTimer notify;notify.start();
@@ -862,22 +991,31 @@ void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,doub
                 if(notify.elapsed()<100&&progress<1)return;notify.restart();
                 QMetaObject::invokeMethod(this,[this,progress,message]{if(!closed_){exportProgress_=progress;exportStatus_=message;Q_EMIT exportChanged();}},Qt::QueuedConnection);
             });
-            QMetaObject::invokeMethod(this,[this,result]{if(!closed_){exporting_=false;exportStatus_=result.message;Q_EMIT exportChanged();}},Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this,[this,result] {
+                if (closed_) return;
+                exporting_ = false;
+                exportStatusError_ = result.state == "error";
+                exportStatus_ = result.message;
+                Q_EMIT exportChanged();
+            },Qt::QueuedConnection);
         });
-    }catch(const std::exception& e){exportStatus_=QString::fromUtf8(e.what());Q_EMIT exportChanged();}
+    }catch(const std::exception& e){
+        exportStatusError_=true;exportStatus_=QString::fromUtf8(e.what());Q_EMIT exportChanged();
+    }
 }
 void Preview::show(media::Frame&& frame) {
     QImage image(frame.rgb.data(),frame.width,frame.height,frame.width*3,QImage::Format_RGB888);
     image = image.copy();
     if (!fittedFrames_ && source_->rotation) image = image.transformed(QTransform().rotate(source_->rotation));
     provider_->put(std::move(image));
-    ++revision_; Q_EMIT frameChanged();
+    shownPosition_ = frame.position;
+    ++revision_; Q_EMIT frameChanged(); Q_EMIT frameLabelChanged();
     if (seekTimer_.isValid()) { seekMs_ = double(seekTimer_.elapsed()); seekTimer_.invalidate(); }
 }
 void Preview::pumpAudio() {
     if (!sink_ || !io_) return;
     const int frameBytes = int16_ ? 4 : 8;
-    while (sink_->bytesFree() >= frameBytes) {
+    for (qint64 available = sink_->bytesFree(); available >= frameBytes; available = sink_->bytesFree()) {
         if (audioPending_.isEmpty()) {
             std::vector<float> samples;
             { std::lock_guard lock(mutex_);
@@ -887,16 +1025,32 @@ void Preview::pumpAudio() {
             if (int16_) {
                 audioPending_.resize(qsizetype(samples.size() * sizeof(int16_t)));
                 auto* out = reinterpret_cast<int16_t*>(audioPending_.data());
-                for (size_t i=0;i<samples.size();++i) out[i] = static_cast<int16_t>(std::clamp(std::nearbyint(samples[i]*32768.),-32768.,32767.));
+                for (size_t i = 0; i < samples.size(); ++i)
+                    out[i] = std::isfinite(samples[i]) ? static_cast<int16_t>(
+                        std::clamp(std::nearbyint(samples[i] * 32768.), -32768., 32767.)) : 0;
             } else audioPending_ = QByteArray(reinterpret_cast<const char*>(samples.data()),qsizetype(samples.size()*sizeof(float)));
+            pendingGain_ = 1.;
         }
-        qint64 size = std::min<qint64>(sink_->bytesFree(),audioPending_.size());
-        size -= size % frameBytes;
+        // Finish a partially written sample with its original gain before applying a slider change.
+        const auto fragment = audioPending_.size() % (frameBytes / 2);
+        const auto gain = std::max(1., volume_);
+        if (!fragment && gain != pendingGain_) {
+            boostedAudio_.clear();
+            if (gain > 1.) {
+                boostedAudio_ = audioPending_;
+                listening::boost({boostedAudio_.data(), size_t(boostedAudio_.size())}, int16_, gain);
+            }
+            pendingGain_ = gain;
+        }
+        const qint64 size = fragment ? fragment : std::min<qint64>(available - available % frameBytes,audioPending_.size());
         if (!size) return;
-        const auto count = io_->write(audioPending_.constData(),size);
+        const auto& samples = boostedAudio_.isEmpty() ? audioPending_ : boostedAudio_;
+        const auto count = io_->write(samples.constData(),size);
         if (count < 0) throw std::runtime_error("Cannot write to the audio device.");
         if (!count) return;
+        meter_.append({audioPending_.constData(), size_t(count)}, int16_);
         audioPending_.remove(0,count);
+        if (!boostedAudio_.isEmpty()) boostedAudio_.remove(0,count);
     }
 }
 void Preview::tick() {
@@ -908,7 +1062,7 @@ void Preview::tick() {
             if (!frames_.empty()) {
                 auto frame = std::move(frames_.front()); frames_.pop_front();
                 lock.unlock(); condition_.notify_all(); show(std::move(frame)); buffering_ = false;
-                if (!importing_ && status_ == "Seeking...") status_ = "Ready";
+                if (!importing_ && status_ == "Seeking...") setStatus("Ready");
                 Q_EMIT changed();
             } else if (videoEof_) { buffering_ = false; }
             return;
@@ -923,14 +1077,21 @@ void Preview::tick() {
                 else pumpAudio();
             }
             wall_.start(); started_ = true; buffering_ = false;
-            status_ = "Playing";
+            setStatus("Playing");
             lock.lock();
         }
         lock.unlock();
         pumpAudio();
         if (sink_ && sink_->error() != QtAudio::NoError)
             throw std::runtime_error("Audio device error. Pause and reimport to reconnect.");
-        const double clock = std::min(duration(),base_ + (sink_ && io_ ? sink_->processedUSecs()/1000000. : wall_.nsecsElapsed()/1e9));
+        const bool deviceClock = sink_ && io_;
+        const double elapsed = deviceClock ? sink_->processedUSecs()/1000000. : wall_.nsecsElapsed()/1e9;
+        if (deviceClock && elapsed - meterTime_ >= 1. / 30.) {
+            meter_.update(elapsed);
+            meterTime_ = elapsed;
+            Q_EMIT meterChanged();
+        }
+        const double clock = std::min(duration(),base_ + elapsed);
         previewClock_.store(clock);
         lock.lock();
         std::optional<media::Frame> latest;
@@ -942,10 +1103,10 @@ void Preview::tick() {
         position_ = clock;
         // Match the reference transport tolerance; resampled tails need not land
         // on the same microsecond as the device's processed-sample clock.
-        if (clock >= duration() - .002) { stopSink(); playing_ = false; buffering_ = false; status_ = "End of source"; }
+        if (clock >= duration() - .002) { stopSink(); playing_ = false; buffering_ = false; setStatus("End of source"); }
         Q_EMIT changed();
     } catch (const std::exception& error) {
         ++generation_; condition_.notify_all(); stopSink(); playing_ = false; buffering_ = false;
-        status_ = "Playback failed: " + QString::fromUtf8(error.what()); Q_EMIT changed();
+        setStatus("Playback failed: " + QString::fromUtf8(error.what()),true); Q_EMIT changed();
     }
 }

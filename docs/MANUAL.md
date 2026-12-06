@@ -1,4 +1,10 @@
-# Editing prototype
+# Splicelet user manual
+
+The editor keeps **File**, **Edit**, **View** and **Help** visible above the
+workspace. The left panel switches between **Properties** and **Sources**.
+The preview is on the right, with the timeline, playback controls and status
+below it. When space is tight, the editing and listening controls wrap below
+the transport.
 
 ## Import and place sources
 
@@ -31,7 +37,7 @@ without audio contributes silence.
 | Action | Control |
 |---|---|
 | Open project | **File > Open project…** or **Ctrl+O** |
-| Reopen a recent project | **File > Open recent project** |
+| Reopen a recent project | **File > Open recent project**. Hover a filename for its full path. |
 | Save project | **File > Save project** or **Ctrl+S** |
 | Save under a new name | **File > Save project as…** or **Ctrl+Shift+S** |
 
@@ -56,27 +62,43 @@ last saved timeline and source library. Export produces a rendered MP4.
 
 | Action | Control |
 |---|---|
-| Play/pause | Space or Play/Pause |
+| Play/pause | Space or the play/pause button |
 | Previous/next frame; pause | `<` / `>` or transport arrow buttons |
 | Seek five seconds backward/forward | Left / Right |
 | Previous/next boundary on the active lane | Ctrl+Left / Ctrl+Right |
-| Start/end of project | Home / End, or the beginning button for the start |
+| Start/end of project | Home / End |
 | Seek | Click or drag horizontally on the ruler, or double-click a clip body |
 | Seek to a time | Enter seconds or `hh:mm:ss.mmm` in the time field |
-| Listening volume | Volume slider, 0–100% |
-| Build version | About |
+| Listening volume | Volume slider, 0–200%, with 100% marked in red |
+| Mute and restore listening volume | Speaker button |
+| Preview full screen | **F11**, **View > Full screen**, or double-click preview. **Esc** exits. |
+| Shortcut reference | **Help > Shortcuts…** |
+| Build version | **Help > About…** |
 
 Paused video seeks choose the source frame covering the requested time. Audio-only
-frame steps follow decoded block anchors. Audio plays as stereo at 48 kHz when a compatible output
-device is available. `-Muted` disables device output and uses a wall clock. Pause
-and seek restart decoding; changing the source never writes to the original file.
+frame steps follow decoded block anchors. The transport shows the displayed
+frame or block as **Frame N / Total**. Left and Right jump five seconds to
+the nearest indexed position and retain the playback state. Audio plays as stereo at 48 kHz when a compatible output
+device is available. `-Muted` disables device output and uses a wall clock.
+Full screen shows the preview and keeps the playback shortcuts available.
+
+Ruler seeks and clip double-clicks snap to a clip boundary within 8 pixels,
+with audio and video linked or independent. In independent mode, both lanes
+provide snap targets. Hold **Alt** to bypass snapping. Keyboard and time-field
+seeks follow their own navigation rules.
+
+The L/R meter shows approximate stereo sample peaks from −60 to 0 dBFS after
+timeline fades and overlaps, before listening gain. Peak markers hold briefly.
+The meter dims at zero volume or while muted, and clears on pause or seek.
+It requires an available audio device. Gain above 100% can distort loud material.
+Projects save listening volume. Mute is a session setting. Neither changes export.
 
 ## Timeline view
 
 | Action | Control |
 |---|---|
 | Zoom around the pointer | Ctrl+wheel |
-| Zoom around the viewport center | Ctrl++ / Ctrl+-, Ctrl+=, or the timeline zoom buttons |
+| Zoom around the viewport center | Ctrl++ / Ctrl+-, Ctrl+=, or the zoom buttons below the timeline |
 | Fit the selection, or the full project when nothing is selected | Z |
 | Pan | Mouse wheel, two-finger scrolling, or the horizontal scrollbar |
 | Enlarge waveform drawing, 1×–256× | Shift+wheel over the audio lane |
@@ -103,7 +125,7 @@ toggle the touched clips against the selection at the start of the drag.
 **Selected length** shows the occupied time of the selection. It excludes gaps
 and counts overlaps and linked pairs once.
 
-- **C**, or **Edit > Split**, divides before the current source frame/block.
+- **S**, the scissors button, or **Edit > Split** divides before the current source frame/block.
   It becomes the first of the right clip, which is selected. Boundaries and
   empty gaps cannot be split.
 - Drag either edge of a clip to trim or extend it. The outline
@@ -137,7 +159,7 @@ and counts overlaps and linked pairs once.
   Properties shows controls for the selected lane. The sliders cover
   0–4 seconds in 0.01-second steps. Type another duration up to the full clip
   length and press Enter or leave the field to apply it. Fades default to 0 s (off).
-  On a joined clip, the fades span the whole result, including internal cuts
+  On a joined clip, the fades span the whole result, including internal splits
   and crossfades. An overlap with another clip uses the entire visible overlap.
   Fade-in and fade-out on the same stream multiply where they overlap.
 - **Delete** removes selected clips and leaves their time empty. Other clips
@@ -145,7 +167,7 @@ and counts overlaps and linked pairs once.
 - **Edit > Add space at start…** and **Add space at end…** add black video and
   silence to both lanes. Enter a positive duration in seconds using a decimal
   point. Adding space at the start keeps the playhead over the same material.
-- Hover a gap and click **×** to remove it explicitly. Later clips move left
+- Hover a gap and click its trash button to remove it explicitly. Later clips move left
   and the timeline shortens.
 - **Ctrl+Z** undoes an edit; **Ctrl+Shift+Z** or **Ctrl+Y** redoes it.
 
@@ -157,7 +179,7 @@ Choose **Edit > Unlink audio** to separate both lanes across the project.
 It requires imported audio and works with any selection. Undo restores the
 linked lanes if you undo back through the unlink edit.
 
-Click a clip to choose the active lane. **C** splits that lane; dragging a trim
+Click a clip to choose the active lane. **S** splits that lane; dragging a trim
 edge or closing a gap changes only its lane. Gap closure cannot shorten material
 on the other lane. Each lane gets its own crossfades. Moves and trims can snap
 to edges on either lane. Ctrl+click can select clips across both lanes. Drag a
@@ -172,7 +194,10 @@ Source placement adds matching clips to both lanes.
 dialog. **All** is the default every time. **Selected** uses the outer bounds of
 selected clips across both lanes, including gaps and any intervening clips.
 The export renders both lanes within that window. At least one clip is required
-in either lane. The suggested name is `<source>_exported.mp4`.
+in either lane. The save dialog suggests `<source>_exported.mp4` for **All**
+with one source, `<source>_export.mp4` for **All** with multiple sources, and
+`<source>_clip-N.mp4` for **Selected**, using the first selected clip number
+on the active lane where available.
 
 **Normalize audio** is off by default. When enabled, **Level** defaults to
 **−1 dBFS** and accepts finite values at or below 0 using a decimal point.
@@ -188,13 +213,13 @@ contain black/silence. Existing destinations and source aliases are rejected.
 The output folder must have room for temporary float PCM, lossless video for
 processed spans and the rendered MP4.
 
-Progress and **Cancel export** appear below the timeline. Later edits do not
+The progress bar, percentage and **Cancel** button appear below the timeline. Later edits do not
 affect an export already started. Closing during export asks for confirmation
 and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Limits
 
-Listening volume resets on restart. Use the existing launcher;
+Use the existing launcher;
 a standalone portable distribution is not part of this tranche.
 
 Use Windows audio settings to select the output device before importing. If an

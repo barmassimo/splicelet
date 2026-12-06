@@ -27,12 +27,12 @@ Item {
         readonly property string title: fadeIn ? "Fade in" : "Fade out"
         readonly property string accessibleName: (video ? "Video " : "Audio ") + title.toLowerCase()
         Layout.fillWidth: true
-        spacing: 5
+        spacing: 8
 
         Label {
             text: control.title
             color: panel.theme.text
-            font.pixelSize: 11
+            font.pixelSize: 12
             Layout.preferredWidth: 47
         }
         Slider {
@@ -170,7 +170,8 @@ Item {
         ColumnLayout {
             id: fields
             width: scroll.availableWidth
-            spacing: 1
+            spacing: 6
+            Label { text: "Clip properties"; font.pixelSize: 15; font.weight: Font.DemiBold; color: panel.theme.text }
             RowLayout {
                 Layout.fillWidth: true
                 TextField {
@@ -178,13 +179,13 @@ Item {
                     objectName: "clipNameField"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 40
-                    implicitHeight: 23
+                    implicitHeight: 28
                     topPadding: 1
                     bottomPadding: 1
                     verticalAlignment: Text.AlignVCenter
                     placeholderText: panel.clip.name || ""
                     Accessible.name: "Clip name"
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     selectByMouse: true
                     property string editId
                     property string draft
@@ -217,7 +218,7 @@ Item {
                     font.pixelSize: 10
                 }
             }
-            Label { visible: videoIn.visible; text: "Video"; font.bold: true; font.pixelSize: 11; color: panel.theme.text }
+            Label { visible: videoIn.visible; text: "Video"; font.weight: Font.DemiBold; Layout.topMargin: 6; color: panel.theme.text }
             FadeField {
                 id: videoIn
                 visible: Boolean(panel.clip.video)
@@ -234,7 +235,7 @@ Item {
                 value: panel.clip.videoOut || 0
                 fieldName: "videoFadeOut"
             }
-            Label { visible: audioIn.visible; text: "Audio"; font.bold: true; font.pixelSize: 11; color: panel.theme.text }
+            Label { visible: audioIn.visible; text: "Audio"; font.weight: Font.DemiBold; Layout.topMargin: 6; color: panel.theme.text }
             FadeField {
                 id: audioIn
                 visible: Boolean(panel.clip.audio)
@@ -250,6 +251,15 @@ Item {
                 fadeIn: false
                 value: panel.clip.audioOut || 0
                 fieldName: "audioFadeOut"
+            }
+            Label {
+                visible: videoIn.visible || audioIn.visible
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                text: "0 disables the fade.\nSliders: 0–4 s in 0.01 s steps. You can type other durations."
+                wrapMode: Text.WordWrap
+                color: panel.theme.muted
+                font.pixelSize: 11
             }
         }
     }

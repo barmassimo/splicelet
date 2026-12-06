@@ -8,8 +8,8 @@ ColumnLayout {
     required property var theme
     required property Item dragLayer
     signal importRequested()
-    Layout.margins: 6
-    spacing: 6
+    Layout.margins: 4
+    spacing: 8
 
     RowLayout {
         Layout.fillWidth: true
@@ -20,15 +20,16 @@ ColumnLayout {
             Layout.fillWidth: true
         }
         Button {
+            objectName: "sourcesImportButton"
             text: "Import"
-            enabled: !panel.preview.exporting
+            enabled: !panel.preview.exporting && !panel.preview.busy
             onClicked: panel.importRequested()
         }
     }
     Label {
-        visible: list.count === 0
-        text: "Drop local media here or choose Import."
+        text: panel.preview.importing ? "Preparing sources…" : "Drag to reorder or place on the timeline."
         color: panel.theme.muted
+        font.pixelSize: 12
         wrapMode: Text.WordWrap
         Layout.fillWidth: true
     }
@@ -51,8 +52,9 @@ ColumnLayout {
             property bool bypassSnap: false
             objectName: "sourceEntry" + sourceIndex
             width: list.width - (scrollbar.visible ? scrollbar.width : 0)
-            height: 64
-            radius: 6
+            height: 66
+            radius: 8
+            border.color: reorder.containsDrag ? panel.theme.accent : panel.theme.border
             color: reorder.containsDrag ? panel.theme.selected : sourceMouse.containsMouse ? panel.theme.hover : panel.theme.clip
 
             DropArea {
@@ -72,9 +74,9 @@ ColumnLayout {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 8
                 anchors.rightMargin: 4
-                Label { width: parent.width; text: row.modelData.name; elide: Text.ElideMiddle; color: panel.theme.text; font.bold: true }
+                Label { width: parent.width; text: row.modelData.name; elide: Text.ElideMiddle; color: panel.theme.text; font.weight: Font.DemiBold; font.pixelSize: 12 }
                 Label { text: row.modelData.detail; color: panel.theme.muted; font.pixelSize: 11 }
-                Label { text: row.modelData.durationText; color: panel.theme.muted; font.pixelSize: 11 }
+                Label { text: row.modelData.kind + " · " + row.modelData.durationText; color: panel.theme.muted; font.pixelSize: 11 }
             }
             MouseArea {
                 id: sourceMouse
@@ -112,21 +114,23 @@ ColumnLayout {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.rightMargin: 4
-                spacing: 2
+                spacing: 4
                 Button {
                     objectName: "removeSource" + row.sourceIndex
-                    text: "×"
-                    width: 30; height: 27; padding: 2
+                    width: 28; height: 24; padding: 3
                     enabled: !panel.preview.busy && !panel.preview.exporting
                     Accessible.name: "Remove source"
                     ToolTip.text: "Remove source"
                     ToolTip.visible: hovered
                     onClicked: panel.preview.removeSource(row.sourceIndex)
+                    contentItem: Item {
+                        TrashIcon { anchors.centerIn: parent; color: enabled ? panel.theme.error : panel.theme.disabledText }
+                    }
                 }
                 Button {
                     objectName: "appendSource" + row.sourceIndex
                     text: "+"
-                    width: 30; height: 27; padding: 2
+                    width: 28; height: 24; padding: 3
                     enabled: sourceMouse.enabled
                     Accessible.name: "Add source to end"
                     ToolTip.text: "Add to end"
@@ -156,12 +160,5 @@ ColumnLayout {
                 }
             }
         }
-    }
-    Label {
-        visible: panel.preview.loaded
-        text: panel.preview.audioStatus
-        color: panel.theme.muted
-        wrapMode: Text.WordWrap
-        Layout.fillWidth: true
     }
 }

@@ -3,6 +3,7 @@
 #include "exporting.h"
 #include "project.h"
 #include "timeline_visuals.h"
+#include "listening_audio.h"
 #include <QVariantList>
 #include <QAudioSink>
 #include <QElapsedTimer>
@@ -63,18 +64,24 @@ class Preview final : public QObject {
     Q_PROPERTY(bool exporting READ isExporting NOTIFY exportChanged)
     Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
     Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
-    Q_PROPERTY(QUrl suggestedExportUrl READ suggestedExportUrl NOTIFY editChanged)
+    Q_PROPERTY(bool exportStatusError READ exportStatusError NOTIFY exportChanged)
     Q_PROPERTY(double position READ position NOTIFY changed)
     Q_PROPERTY(double progress READ progress NOTIFY changed)
     Q_PROPERTY(double importMs READ importMs NOTIFY changed)
     Q_PROPERTY(double seekMs READ seekMs NOTIFY changed)
     Q_PROPERTY(double displayAspect READ displayAspect NOTIFY changed)
     Q_PROPERTY(int frameRevision READ frameRevision NOTIFY frameChanged)
+    Q_PROPERTY(QString frameLabel READ frameLabel NOTIFY frameLabelChanged)
     Q_PROPERTY(QString sourceName READ sourceName NOTIFY sourcesChanged)
     Q_PROPERTY(QVariantList importedSources READ importedSources NOTIFY sourcesChanged)
     Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(bool statusError READ statusError NOTIFY changed)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
-    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY changed)
+    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY listeningChanged)
+    Q_PROPERTY(bool muted READ muted NOTIFY listeningChanged)
+    Q_PROPERTY(bool audioEnabled READ audioEnabled NOTIFY changed)
+    Q_PROPERTY(QVariantList audioLevels READ audioLevels NOTIFY meterChanged)
+    Q_PROPERTY(QVariantList audioPeaks READ audioPeaks NOTIFY meterChanged)
     Q_PROPERTY(double waveformGain READ waveformGain WRITE setWaveformGain NOTIFY waveformGainChanged)
     Q_PROPERTY(int visualsRevision READ visualsRevision NOTIFY visualsChanged)
 public:
@@ -94,7 +101,7 @@ public:
     bool lanesLinked() const { return !timeline_ || timeline_->state().linked(); }
     int activeLane() const { return timeline_ && timeline_->state().active == edit::Lane::Audio ? 1 : 0; }
     bool hasClips() const { return timeline_ && timeline_->state().hasClips(); }
-    bool dirty() const { return timeline_ && (timeline_->dirty() || waveformGain_ != savedWaveformGain_); }
+    bool dirty() const { return timeline_ && (timeline_->dirty() || waveformGain_ != savedWaveformGain_ || volume_ != savedVolume_); }
     double waveformGain() const { return waveformGain_; }
     void setWaveformGain(double gain);
     int visualsRevision() const { return visualsRevision_; }
@@ -115,19 +122,27 @@ public:
     bool isExporting() const {return exporting_;}
     double exportProgress() const {return exportProgress_;}
     QString exportStatus() const {return exportStatus_;}
-    QUrl suggestedExportUrl() const;
+    bool exportStatusError() const { return exportStatusError_; }
+    Q_INVOKABLE QUrl exportFileUrl(bool selected) const;
     double position() const { return position_; }
     double progress() const { return progress_; }
     double importMs() const { return importMs_; }
     double seekMs() const { return seekMs_; }
     double displayAspect() const;
     int frameRevision() const { return revision_; }
+    QString frameLabel() const;
     QString sourceName() const;
     QVariantList importedSources() const;
     QString status() const { return status_; }
+    bool statusError() const { return statusError_; }
     QString audioStatus() const { return audioStatus_; }
     double volume() const { return volume_; }
     void setVolume(double value);
+    bool muted() const { return muted_; }
+    bool audioEnabled() const { return bool(sink_); }
+    QVariantList audioLevels() const { return {meter_.levels()[0],meter_.levels()[1]}; }
+    QVariantList audioPeaks() const { return {meter_.peaks()[0],meter_.peaks()[1]}; }
+    Q_INVOKABLE void toggleMute();
     Q_INVOKABLE void open(const QUrl& url);
     Q_INVOKABLE void importUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void cancelImport();
@@ -141,9 +156,10 @@ public:
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void seek(double position);
     Q_INVOKABLE bool seekText(const QString& text);
+    Q_INVOKABLE void jump(double seconds);
     Q_INVOKABLE void jumpBoundary(int direction);
     Q_INVOKABLE void step(int direction);
-    Q_INVOKABLE void cut();
+    Q_INVOKABLE void split();
     Q_INVOKABLE void joinSelected();
     Q_INVOKABLE void unlinkAudio();
     Q_INVOKABLE void setSelectedFade(const QString& clipId, bool video, bool fadeIn, double seconds);
@@ -168,11 +184,14 @@ public:
 Q_SIGNALS:
     void changed();
     void frameChanged();
+    void frameLabelChanged();
     void editChanged();
     void dirtyChanged();
     void exportChanged();
     void sourcesChanged();
     void waveformGainChanged();
+    void listeningChanged();
+    void meterChanged();
     void visualsChanged();
     void timelineViewReset();
     void projectChanged();
@@ -194,6 +213,8 @@ private:
     QString clipName(const edit::Clip& clip) const;
     QVariantList gapItems(edit::Lane) const;
     void edited(bool success);
+    void setStatus(QString message, bool error = false);
+    void updateFrameIndex(const std::vector<edit::Part>& parts);
     void runImport(std::stop_token stop);
     void runDecoder(bool audio, std::stop_token stop);
     void request(double position, bool playing);
@@ -202,16 +223,26 @@ private:
     void show(media::Frame&& frame);
     void pumpAudio();
     void setupSink();
+    void updateSinkVolume();
     FrameProvider* provider_;
     const QString indexCacheDirectory_;
     TimelineVisuals visuals_;
     double waveformGain_ = 1., savedWaveformGain_ = 1.;
     int visualsRevision_ = 0;
-    bool muted_, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
+    const bool outputDisabled_;
+    bool muted_ = false, importing_ = false, buffering_ = false, playing_ = false, started_ = false, closed_ = false;
     bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;
+    double savedVolume_ = 1.;
     int revision_ = 0;
     QString status_ = "Import a source to begin.", audioStatus_;
+    bool statusError_ = false, exportStatusError_ = false;
+    bool indexedComposite_ = false;
+    double shownPosition_ = 0., indexedDuration_ = 0., indexedCadence_ = 0.;
+    std::vector<edit::Part> indexedParts_;
+    std::vector<double> frameTimes_;
+    struct FrameGap { double start, end; qint64 count; };
+    std::vector<FrameGap> frameGaps_;
     std::shared_ptr<const media::Index> source_;
     montage::Sources sources_;
     std::vector<std::optional<project::SourceIdentity>> sourceIdentities_;
@@ -231,6 +262,10 @@ private:
     std::unique_ptr<QAudioSink> sink_;
     QIODevice* io_ = nullptr;
     QByteArray audioPending_;
+    QByteArray boostedAudio_;
+    double pendingGain_ = 1.;
+    listening::Meter meter_;
+    double meterTime_ = 0.;
     QTimer timer_;
     QElapsedTimer wall_, seekTimer_;
     std::atomic<uint64_t> generation_{0}, importGeneration_{0};

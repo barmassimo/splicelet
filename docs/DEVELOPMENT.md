@@ -101,7 +101,8 @@ $navigationOutput = Join-Path $SpliceletCppRoot ('artifacts/navigation-smoke-' +
 & .\artifacts\build\Release\splicelet-cpp.exe --navigation-smoke --muted --output $navigationOutput '<local video>'
 ```
 
-It exercises boundary shortcuts, time entry and focus, wheel zoom and pan,
+It exercises **Edit > Split**, boundary shortcuts, ruler snapping and Alt bypass
+with linked and independent lanes, time entry and focus, wheel zoom and pan,
 Follow, Fit, the scrollbar, rectangle selection across independent lanes,
 selected length and edge scrolling in the QML window. The output folder holds
 an isolated cache and the timeline screenshot.
@@ -116,6 +117,22 @@ $visualsOutput = Join-Path $SpliceletCppRoot ('artifacts/visuals-smoke-' + (Get-
 
 It checks waveform peaks, thumbnail rendering, Shift+wheel, project persistence
 and reuse of the preview cache. The output folder includes a timeline screenshot.
+
+Run the focused playback controls smoke with a short local video with audible stereo audio:
+
+```powershell
+. .\scripts\runtime.ps1
+$playbackOutput = Join-Path $SpliceletCppRoot ('artifacts/playback-controls-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet-cpp.exe --playback-controls-smoke --muted --output $playbackOutput '<local video>'
+```
+
+It checks the frame counter, typed frame-step symbols, volume save/reopen,
+mute recall, full screen and restored window state, playback shortcuts in full
+screen, and shortcut dialog focus. Use a fixture longer than 5.2 seconds to
+exercise the Left/Right five-second jumps. Omit `--muted` to
+exercise the device-clock meter if an audio device is available. The smoke mutes
+listening before playback. The native self-test checks both PCM formats, partial
+sample writes and peak hold without an audio device.
 
 `scripts/verify_join.py` adds `artifacts/join-tests-*` evidence. It compares preview
 RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade

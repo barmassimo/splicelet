@@ -23,8 +23,9 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    clip names in Properties, and add space at the start or end of the project.
    Extending either trim edge into a neighbor can create a crossfade.
 4. **Timeline navigation and selection — implemented.** Zoom and fit, panning
-   and scrolling during drags, Follow, active-lane boundary jumps, time entry,
-   rectangle selection and selected length. See the [focused timeline
+   and scrolling during drags, Follow, active-lane boundary jumps, mouse seek
+   snapping in linked and independent lanes, time entry, rectangle selection
+   and selected length. See the [focused timeline
    navigation smoke](DEVELOPMENT.md#checks).
 5. **Waveforms and thumbnails — implemented.** The timeline draws cached source
    waveform peaks and sparse keyframe thumbnails for the visible range. Vertical
@@ -34,10 +35,17 @@ the full timeline or selection. See the [manual](MANUAL.md) for current behavior
    measures the rendered export window after fades and overlaps. Stereo channels
    can use a shared gain or be normalized independently. Covered by the
    [focused export comparisons](DEVELOPMENT.md#checks).
-7. **Playback controls and fullscreen.** Add the stereo peak meter, mute with
-   volume recall, listening gain up to 200%, and fullscreen.
+7. **Playback controls and full screen — implemented.** The stereo peak meter
+   follows the playback device. Mute retains the listening level, and the
+   project saves volume from 0% to 200%. F11 or double-clicking the preview
+   enters or exits full screen. The transport uses the reference icons and frame
+   counter. Help includes a scrollable shortcuts reference.
+8. **Editor presentation and export flow — implemented.** The reference guides
+   the side panel, timeline, transport, status, recent-project entries, About
+   dialog and export scope descriptions and filenames. The C++ editor exposes
+   Split from the Edit menu, the scissors button and the S shortcut.
 
 The C++ port uses a light theme. Python project file compatibility is outside
-the scope of the port.
+the scope of the port. The C++ menu stays visible in the editor window.
 
 The Properties fade controls apply to the entire joined clip by design.

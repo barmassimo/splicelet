@@ -43,8 +43,16 @@ protected:
             QMetaObject::invokeMethod(window_, "dragControlChanged", Q_ARG(bool, event->type() == QEvent::KeyPress));
         if (event->type() != QEvent::KeyPress || !window_->property("transportKeysEnabled").toBool()) return false;
         if(key->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))return false;
-        if(key->text()=="<"||key->key()==Qt::Key_Less){preview_->step(-1);event->accept();return true;}
-        if(key->text()==">"||key->key()==Qt::Key_Greater){preview_->step(1);event->accept();return true;}
+        auto symbol = key->text();
+        if (symbol != "<" && symbol != ">") {
+            if (key->key() == Qt::Key_Less) symbol = "<";
+            if (key->key() == Qt::Key_Greater) symbol = ">";
+        }
+        if (symbol == "<" || symbol == ">") {
+            preview_->step(symbol == "<" ? -1 : 1);
+            event->accept();
+            return true;
+        }
         return false;
     }
 private:
@@ -59,6 +67,144 @@ void save(const QString& path, const QByteArray& bytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() || !file.flush())
         throw std::runtime_error("Cannot write probe output.");
+}
+void playbackControlsSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const auto waitFor = [&](auto ready, const char* message) {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (!ready() && timeout.elapsed() < 15000) QTest::qWait(20);
+        require(ready(), message);
+    };
+    const auto item = [&](const char* name) {
+        auto* found = findVisual(window->contentItem(), name);
+        if (!found) throw std::runtime_error(std::string("Missing playback control: ") + name);
+        return found;
+    };
+    preview.open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    waitFor([&] { return preview.loaded() && !preview.busy(); }, "Could not load playback smoke media.");
+    require(preview.hasAudio() && preview.hasVideo(), "Use a video with audible stereo audio.");
+    const auto center = [](QQuickItem* control) {
+        return control->mapToScene({control->width()/2,control->height()/2}).toPoint();
+    };
+    auto* volume = item("volumeSlider");
+    auto* mute = item("volumeButton");
+    require(volume->property("to").toDouble() == 2. && item("audioMeter")->isVisible(),
+            "The volume range or stereo meter is missing.");
+    auto* frameLabel = item("frameLabel");
+    const auto firstFrame = frameLabel->property("text").toString();
+    require(firstFrame.startsWith("Frame 1 / "), "The initial frame counter is missing.");
+    QKeyEvent nextFrame(QEvent::KeyPress,Qt::Key_Less,Qt::ShiftModifier,">");
+    QCoreApplication::sendEvent(window,&nextFrame);
+    waitFor([&] { return !preview.busy() && frameLabel->property("text").toString().startsWith("Frame 2 / "); },
+            "The typed > did not advance when the keyboard reported Key_Less.");
+    QTest::keyClick(window,Qt::Key_Less);
+    waitFor([&] { return !preview.busy() && frameLabel->property("text").toString() == firstFrame; },
+            "The < key did not return to the first frame.");
+    if (preview.duration() > 5.2) {
+        QTest::keyClick(window,Qt::Key_Right);
+        waitFor([&] { return !preview.busy() && std::abs(preview.position()-5.) < .12; },
+                "Right did not jump forward five seconds.");
+        QTest::keyClick(window,Qt::Key_Left);
+        waitFor([&] { return !preview.busy() && preview.position() < .12; },
+                "Left did not jump backward five seconds.");
+    }
+    preview.setVolume(1.75);
+    if (mute->isEnabled()) QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(mute));
+    else preview.toggleMute();
+    require(preview.muted() && mute->property("symbol").toString() == "muted" && preview.volume() == 1.75,
+            "Mute changed the listening volume.");
+    const auto projectFile = QUrl::fromLocalFile(folder + "/playback.splicelet");
+    require(preview.dirty() && preview.saveProject(projectFile) && project::read(projectFile.toLocalFile()).volume == 1.75,
+            "Listening volume was not saved.");
+    preview.setVolume(.5);
+    preview.openProject(projectFile);
+    waitFor([&] { return !preview.openingProject() && !preview.busy(); }, "Could not reopen the playback project.");
+    require(preview.volume() == 1.75 && !preview.dirty() && preview.muted(), "Listening volume did not round-trip.");
+
+    auto* workspace = item("editorWorkspace");
+    auto* video = item("videoPreview");
+    window->showMaximized();
+    waitFor([&] { return window->visibility() == QWindow::Maximized; }, "Could not maximize the editor.");
+    QTest::keyClick(window, Qt::Key_F11);
+    waitFor([&] { return window->visibility() == QWindow::FullScreen && !workspace->isVisible() && video->isVisible(); },
+            "F11 did not enter preview-only full screen.");
+    require(video->width() == window->width() && video->height() == window->height(),
+            "The video preview did not fill the full screen viewport.");
+    require(window->grabWindow().save(folder + "/fullscreen.png"), "Could not capture full screen.");
+    QTest::keyClick(window, Qt::Key_Space);
+    waitFor([&] { return preview.playing() && preview.position() > .1; }, "Playback keys failed in full screen.");
+    if (preview.audioEnabled()) {
+        waitFor([&] { return preview.audioLevels()[0].toDouble() > -60.; }, "Muted device playback did not reach the stereo meter.");
+    }
+    QTest::keyClick(window, Qt::Key_Space);
+    require(!preview.playing() && preview.audioPeaks()[0].toDouble() == -60., "Pausing did not reset the meter.");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return window->visibility() == QWindow::Maximized && workspace->isVisible(); },
+            "Esc did not restore the maximized workspace.");
+    window->showNormal();
+    window->resize(760,560);
+    QTest::qWait(100);
+    const auto pos = center(video);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pos);
+    QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, pos);
+    waitFor([&] { return window->visibility() == QWindow::FullScreen; }, "Preview double-click did not enter full screen.");
+    QTest::keyClick(window, Qt::Key_F11);
+    waitFor([&] { return window->visibility() == QWindow::Windowed; }, "F11 did not exit full screen.");
+    auto* meter = item("audioMeter");
+    waitFor([&] { return meter->mapToScene({meter->width(),0}).x() <= window->width(); },
+            "The stereo meter was clipped in the compact workspace.");
+    if (mute->isEnabled()) QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(mute));
+    else preview.toggleMute();
+    require(!preview.muted() && preview.volume() == 1.75 && !preview.dirty(), "Unmute did not recall the saved level.");
+
+    auto* help = window->findChild<QObject*>("helpMenu");
+    require(help && QMetaObject::invokeMethod(help, "open"), "Could not open the Help menu.");
+    auto* command = window->findChild<QQuickItem*>("shortcutsMenuItem");
+    auto* dialog = window->findChild<QObject*>("shortcutsDialog");
+    waitFor([&] { return command && command->isVisible(); }, "Shortcuts command is unavailable.");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(command));
+    waitFor([&] { return dialog && dialog->property("visible").toBool(); }, "Help did not open the shortcuts dialog.");
+    QTest::keyClick(window, Qt::Key_Space);
+    require(!preview.playing(), "The shortcuts dialog allowed transport keys through.");
+    require(window->grabWindow().save(folder + "/shortcuts.png"), "Could not capture the shortcuts dialog.");
+    auto* scroll = item("shortcutsScroll");
+    auto* content = scroll->property("contentItem").value<QQuickItem*>();
+    require(content, "The shortcuts dialog has no scrollable content.");
+    const auto scrollPoint = center(scroll);
+    QWheelEvent wheel(scrollPoint, window->mapToGlobal(scrollPoint), {}, {0, -360}, Qt::NoButton,
+                     Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(window, &wheel);
+    waitFor([&] { return content->property("contentY").toDouble() > 0.; }, "The shortcuts list did not scroll.");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !dialog->property("visible").toBool(); }, "Esc did not close the shortcuts dialog.");
+    require(QMetaObject::invokeMethod(help, "open"), "Could not reopen the Help menu.");
+    auto* aboutCommand = window->findChild<QQuickItem*>("aboutMenuItem");
+    auto* about = window->findChild<QObject*>("aboutDialog");
+    waitFor([&] { return aboutCommand && aboutCommand->isVisible(); }, "About is missing from Help.");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(aboutCommand));
+    waitFor([&] { return about && about->property("visible").toBool(); }, "Help did not open the About dialog.");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !about->property("visible").toBool(); }, "Esc did not close About.");
+    auto* tabs = item("sidePanelTabs");
+    tabs->setProperty("currentIndex",1);
+    waitFor([&] { return item("sourcesImportButton")->isVisible(); }, "Import is missing from Sources.");
+    tabs->setProperty("currentIndex",0);
+    auto* timeField = item("timeField");
+    require(item("editTimeline")->mapToScene({0,0}).y() < timeField->mapToScene({0,0}).y(),
+            "The transport should sit below the timeline.");
+    preview.selectClip(0);
+    waitFor([&] { return center(volume).y() > center(timeField).y() + 8; },
+            "The controls should wrap when both groups do not fit.");
+    require(window->grabWindow().save(folder + "/playback-controls.png"), "Could not capture the playback controls.");
+    window->resize(1092,723);
+    waitFor([&] { return std::abs(center(volume).y() - center(timeField).y()) <= 1 &&
+                         meter->mapToScene({meter->width(),0}).x() <= window->width(); },
+            "The controls should share a row when both groups fit.");
+    require(window->grabWindow().save(folder + "/playback-controls-wide.png"), "Could not capture the wide controls.");
+    std::cout << (preview.audioEnabled() ? "Device-clock stereo meter exercised.\n" : "No audio device used.\n");
 }
 void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
     const auto require = [](bool condition, const char* message) {
@@ -123,7 +269,7 @@ void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, c
 
     preview.seek(preview.duration() / 2);
     waitFor([&] { return !preview.busy(); }, "Could not seek before splitting.");
-    preview.cut();
+    preview.split();
     waitFor([&] { return !preview.busy() && preview.clips().size() == 2; }, "Could not split preview fixture.");
     const auto middle = preview.clips()[1].toMap().value("start").toDouble();
     const auto right = preview.waveformColumns(1, middle, preview.duration(), 40);
@@ -164,8 +310,9 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     };
     const auto dragBox = [&](double start, double end, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
         QTest::mousePress(window, Qt::LeftButton, modifiers, point(start, 10));
-        QTest::mouseMove(window, point(end, 73));
-        QTest::mouseRelease(window, Qt::LeftButton, modifiers, point(end, 73));
+        const auto audioY = number("audioLaneY") + number("audioLaneHeight") / 2;
+        QTest::mouseMove(window, point(end, audioY));
+        QTest::mouseRelease(window, Qt::LeftButton, modifiers, point(end, audioY));
     };
     const auto wheel = [&](QPoint angles, Qt::KeyboardModifiers modifiers) {
         const auto pos = point(.3, 10);
@@ -175,13 +322,36 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
 
     preview.seek(duration / 3);
     ready();
-    preview.cut();
+    auto* editMenu = window->findChild<QObject*>("editMenu");
+    auto* splitCommand = window->findChild<QQuickItem*>("splitMenuItem");
+    require(editMenu && splitCommand && QMetaObject::invokeMethod(editMenu,"open"), "Split is missing from Edit.");
+    QTest::qWait(100);
+    require(splitCommand->isVisible() && splitCommand->isEnabled(), "Edit > Split is unavailable.");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+        splitCommand->mapToScene({splitCommand->width()/2,splitCommand->height()/2}).toPoint());
     ready();
-    const auto cut = preview.selectionRange().value("start").toDouble();
-    require(cut > 0 && cut < duration, "The fixture did not split.");
+    const auto splitPosition = preview.selectionRange().value("start").toDouble();
+    require(splitPosition > 0 && splitPosition < duration, "The fixture did not split.");
+    const auto checkSeekSnap = [&] {
+        const auto boundaryFraction = splitPosition / duration;
+        const auto inside = point(boundaryFraction - 4 / timeline->width(), 10);
+        const auto outside = point(boundaryFraction - 12 / timeline->width(), 10);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, outside);
+        require(preview.position() < splitPosition, "A seek outside the snap radius reached the boundary.");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, inside);
+        require(near(preview.position(), splitPosition), "A ruler click missed the nearby clip boundary.");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::AltModifier, inside);
+        require(preview.position() < splitPosition, "Alt did not bypass ruler snapping.");
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, outside);
+        QTest::mouseMove(window, inside);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inside);
+        require(near(preview.position(), splitPosition), "A ruler drag missed the nearby clip boundary.");
+        ready();
+    };
+    checkSeekSnap();
     QTest::keyClick(window, Qt::Key_Home);
     QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
-    require(near(preview.position(), cut), "Ctrl+Right missed the clip boundary.");
+    require(near(preview.position(), splitPosition), "Ctrl+Right missed the clip boundary.");
     QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
     require(near(preview.position(), 0), "Ctrl+Left missed the project start.");
     ready();
@@ -225,11 +395,12 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     require(near(number("visibleDuration"), duration), "Fit without a selection did not restore the full timeline.");
     preview.unlinkAudio();
     ready();
+    checkSeekSnap();
     dragBox(.03, .97);
     require(preview.selectionCount() == 4 && near(preview.selectedLength(), duration),
             "The rectangle missed a lane or counted overlapping lane time twice.");
-    dragBox(.03, cut / duration * .9, Qt::ControlModifier);
-    require(preview.selectionCount() == 2 && near(preview.selectedLength(), duration - cut),
+    dragBox(.03, splitPosition / duration * .9, Qt::ControlModifier);
+    require(preview.selectionCount() == 2 && near(preview.selectedLength(), duration - splitPosition),
             "Ctrl rectangle did not toggle against the original selection.");
 
     QTest::keyClick(window, Qt::Key_Z);
@@ -371,7 +542,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     const auto aspect = preview.displayAspect();
     preview.seek(length/2);
     ready();
-    preview.cut();
+    preview.split();
     ready();
     preview.selectClip(0);
     preview.selectClip(1,true);
@@ -571,6 +742,7 @@ int main(int argc, char** argv) {
         parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
         parser.addOption({"navigation-smoke","Exercise timeline navigation and selection with one local video."});
         parser.addOption({"visuals-smoke","Check timeline previews, waveform zoom, and cache reuse."});
+        parser.addOption({"playback-controls-smoke","Check listening settings, full screen and shortcut help."});
         parser.process(app);
         std::cout << "Starting " << BUILD_LABEL << '\n';
         if (parser.isSet("self-test")) {auto result=media::selfTest();return result?result:editingSelfTest();}
@@ -578,7 +750,8 @@ int main(int argc, char** argv) {
         if (parser.isSet("edit-probe"))return editingProbe(parser.value("edit-probe"),parser.value("script"),parser.value("output"));
         const auto files = parser.positionalArguments();
         const auto projectOutput = QFileInfo(parser.value("output")).absoluteFilePath();
-        const bool isolated = parser.isSet("project-smoke") || parser.isSet("navigation-smoke") || parser.isSet("visuals-smoke");
+        const bool isolated = parser.isSet("project-smoke") || parser.isSet("navigation-smoke") ||
+            parser.isSet("visuals-smoke") || parser.isSet("playback-controls-smoke");
         if (isolated) {
             if (parser.value("output").isEmpty() || QFileInfo::exists(projectOutput) || !QDir().mkpath(projectOutput))
                 throw std::runtime_error("Smoke requires a new --output directory.");
@@ -590,12 +763,19 @@ int main(int argc, char** argv) {
             isolated ? projectOutput+"/source-index" : project::indexCacheDirectory());
         QQmlApplicationEngine engine;
         engine.addImageProvider("frames",provider);
-        engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)},{"buildLabel",BUILD_LABEL}});
+        engine.setInitialProperties({{"preview",QVariant::fromValue(&preview)}});
         engine.load(QUrl("qrc:/qml/Main.qml"));
         if (engine.rootObjects().isEmpty()) throw std::runtime_error("QML startup failed.");
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
         EditorKeys editorKeys(window,&preview);app.installEventFilter(&editorKeys);
         QObject::connect(&app,&QCoreApplication::aboutToQuit,&preview,&Preview::close);
+        if (parser.isSet("playback-controls-smoke")) {
+            if (files.size() != 1) throw std::runtime_error("Playback smoke requires one local video with audio.");
+            QTest::qWait(150);
+            playbackControlsSmoke(preview,window,files.front(),projectOutput);
+            std::cout << "Playback controls smoke passed.\n";
+            return 0;
+        }
         if (parser.isSet("visuals-smoke")) {
             if (files.size() != 1) throw std::runtime_error("Visuals smoke requires one local video with audio.");
             QTest::qWait(150);
@@ -903,7 +1083,7 @@ int main(int argc, char** argv) {
                         if (!clip) throw std::runtime_error("The independent audio clip is missing.");
                         const auto point = clip->mapToScene(QPointF(clip->width()/2,clip->height()/2)).toPoint();
                         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
-                        QTest::keyClick(window,Qt::Key_C);
+                        QTest::keyClick(window,Qt::Key_S);
                         phase = 41;
                     } else if (phase==41 && !preview.busy()) {
                         if (preview.clips().size()!=1 || preview.audioClips().size()!=2 ||
@@ -945,12 +1125,12 @@ int main(int argc, char** argv) {
                         if (preview.lanesLinked()) throw std::runtime_error("Redo did not restore unlinked mode.");
                         finishSmoke();
                     } else if(phase==10&&!preview.busy()) {
-                        QTest::keyClick(window,Qt::Key_C);phase=11;
+                        QTest::keyClick(window,Qt::Key_S);phase=11;
                     } else if(phase==11&&!preview.busy()) {
                         if(preview.clips().size()!=2)throw std::runtime_error("Split shortcut failed.");
                         preview.seek(previous*.5);phase=12;
                     } else if(phase==12&&!preview.busy()) {
-                        QTest::keyClick(window,Qt::Key_C);phase=13;
+                        QTest::keyClick(window,Qt::Key_S);phase=13;
                     } else if(phase==13&&!preview.busy()) {
                         if(preview.clips().size()!=3)throw std::runtime_error("Second split failed.");
                         auto* clip=findVisual(window->contentItem(),"clip_0_1");
@@ -1017,6 +1197,10 @@ int main(int argc, char** argv) {
                         if(!selected||!selected->isEnabled())throw std::runtime_error("Selected export is unavailable with selected clips.");
                         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,selected->mapToScene(QPointF(selected->width()/2,selected->height()/2)).toPoint());
                         if(!selected->property("checked").toBool())throw std::runtime_error("Cannot choose Selected export.");
+                        const auto sourceStem = QFileInfo(files.front()).completeBaseName();
+                        if (preview.exportFileUrl(false).fileName() != sourceStem+"_exported.mp4" ||
+                            preview.exportFileUrl(true).fileName() != sourceStem+"_clip-1.mp4")
+                            throw std::runtime_error("Export filenames did not follow the chosen scope.");
                         if (preview.hasAudio()) {
                             auto* normalize = window->findChild<QQuickItem*>("normalizeAudioCheck");
                             auto* level = window->findChild<QObject*>("normalizationLevel");

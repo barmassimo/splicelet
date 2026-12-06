@@ -5,6 +5,7 @@ Item {
     objectName: "editTimeline"
     required property var preview
     required property var theme
+    implicitHeight: lanesBottom + 28
     clip: true
     property real viewStart: 0
     property real zoomDuration: 0
@@ -14,17 +15,24 @@ Item {
     readonly property real secondsPerPixel: visibleDuration / Math.max(1, width)
     readonly property bool zoomed: visibleDuration < totalDuration - .000001
     readonly property real playheadPosition: preview.position
-    readonly property real videoLaneY: 23
-    readonly property real audioLaneY: videoLaneY + 29
-    readonly property real laneHeight: 24
+    readonly property bool showVideoLane: preview.hasVideo || !preview.lanesLinked
+    readonly property real videoLaneY: 38
+    readonly property real videoLaneHeight: 53
+    readonly property real audioLaneY: showVideoLane ? 96 : videoLaneY
+    readonly property real audioLaneHeight: 44
+    readonly property real lanesBottom: preview.hasAudio ? audioLaneY + audioLaneHeight : videoLaneY + videoLaneHeight
     readonly property real tickStep: {
         const minimum = secondsPerPixel * 95
-        const scale = Math.pow(10, Math.floor(Math.log10(minimum)))
-        return ([1, 2, 5, 10].find(multiplier => multiplier * scale >= minimum) || 10) * scale
+        const steps = [.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
+        return steps.find(step => step >= minimum) || 3600 * Math.ceil(minimum / 3600)
     }
     readonly property int firstTick: Math.max(0, Math.ceil(viewStart / tickStep - 1e-8))
     readonly property int tickCount: preview.hasClips
         ? Math.max(0, Math.floor(Math.min(totalDuration, viewStart + visibleDuration) / tickStep + 1e-8) - firstTick + 1) : 0
+    readonly property real minorStep: tickStep / 5
+    readonly property int firstMinorTick: Math.max(0, Math.ceil(viewStart / minorStep - 1e-8))
+    readonly property int minorTickCount: preview.hasClips
+        ? Math.max(0, Math.floor(Math.min(totalDuration, viewStart + visibleDuration) / minorStep + 1e-8) - firstMinorTick + 1) : 0
     property var edgeDrag: null
     property real edgeDragX: 0
     property int edgeDragModifiers: 0
@@ -41,6 +49,16 @@ Item {
 
     function xAt(time) { return (time - viewStart) / secondsPerPixel }
     function timeAt(x) { return viewStart + x * secondsPerPixel }
+    function rulerTime(time) {
+        const decimals = Math.max(0, Math.min(3, Math.ceil(-Math.log10(tickStep))))
+        const scale = Math.pow(10, decimals)
+        const units = Math.round(time * scale)
+        const seconds = Math.floor(units / scale)
+        const hours = Math.floor(seconds / 3600)
+        const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0")
+        return (hours ? hours + ":" : "") + minutes + ":" + String(seconds % 60).padStart(2, "0")
+            + (decimals ? "." + String(units % scale).padStart(decimals, "0") : "")
+    }
     function clampView(start) { return Math.max(0, Math.min(totalDuration - visibleDuration, start)) }
     function centerPlayhead() { viewStart = zoomed ? playheadPosition - visibleDuration / 2 : 0 }
     function zoom(factor, x) {
@@ -83,7 +101,7 @@ Item {
         if (wheel.modifiers & Qt.ControlModifier)
             zoom(factor, x)
         else if ((wheel.modifiers & Qt.ShiftModifier) && preview.hasAudio
-                 && y >= audioLaneY && y < audioLaneY + laneHeight)
+                 && y >= audioLaneY && y < audioLaneY + audioLaneHeight)
             preview.waveformGain *= factor
         else
             pan(-(pixels ? pixels * secondsPerPixel : angles / 120 * visibleDuration * .15))
@@ -243,48 +261,60 @@ Item {
                 return
             root.preview.insertSource(drop.source.sourceIndex,
                                       positionAt(drop.x, drop.source.bypassSnap),
-                                      drop.y >= 52 ? 1 : 0)
+                                      root.preview.hasAudio && drop.y >= root.audioLaneY ? 1 : 0)
             drop.accept()
         }
         Rectangle {
             visible: sourceDrop.containsDrag && sourceDrop.drag.source !== null
             x: visible ? Math.min(parent.width - width, root.xAt(sourceDrop.positionAt(sourceDrop.drag.x,
                 sourceDrop.drag.source.bypassSnap))) : 0
-            y: 21
+            y: 26
             width: 2
-            height: Math.max(0, parent.height - y)
+            height: root.lanesBottom - y
             color: root.theme.accent
         }
     }
 
+    Repeater {
+        model: root.minorTickCount
+        Rectangle {
+            required property int index
+            readonly property int tick: root.firstMinorTick + index
+            visible: tick % 5 !== 0
+            x: Math.round(root.xAt(tick * root.minorStep))
+            y: 24
+            width: 1
+            height: 4
+            color: root.theme.tick
+            opacity: .65
+        }
+    }
     Repeater {
         model: root.tickCount
         Item {
             required property int index
             readonly property real time: (root.firstTick + index) * root.tickStep
             x: root.xAt(time)
-            Rectangle { y: 14; width: 1; height: 6; color: root.theme.tick }
+            Rectangle { y: 23; width: 1; height: 7; color: root.theme.tick }
             Label {
                 x: Math.max(-parent.x, Math.min(-implicitWidth / 2, root.width - parent.x - implicitWidth))
-                text: root.totalDuration < 60 ? Number(parent.time.toFixed(3)) + "s"
-                    : root.preview.formatTime(parent.time).slice(root.totalDuration >= 3600 ? 0 : 3,
-                        root.tickStep >= 1 ? 8 : 12)
+                y: 5
+                text: root.rulerTime(parent.time)
                 color: root.theme.muted
-                font.pixelSize: 10
-                font.family: "Consolas"
+                font.pixelSize: 11
             }
         }
     }
     function seekAt(x, modifiers) {
         let target = Math.max(0, Math.min(preview.duration, timeAt(x)))
-        if (!preview.lanesLinked && !(modifiers & Qt.AltModifier))
+        if (!(modifiers & Qt.AltModifier))
             target = snappedTrimPosition(target, secondsPerPixel, false)
         preview.seek(target)
     }
     MouseArea {
         id: ruler
         objectName: "timelineRuler"
-        width: parent.width; height: 22
+        width: parent.width; height: 36
         enabled: root.preview.hasClips && !root.preview.importing
         cursorShape: Qt.PointingHandCursor
         preventStealing: true
@@ -307,7 +337,8 @@ Item {
             const hits = new Set()
             for (let lane = 0; lane < 2; ++lane) {
                 if ((lane === 0 && !root.preview.hasVideo && root.preview.lanesLinked)
-                        || (lane === 1 && !root.preview.hasAudio) || endY <= 23 + lane * 29)
+                        || (lane === 1 && !root.preview.hasAudio)
+                        || endY <= (lane === 0 ? root.videoLaneY : root.audioLaneY))
                     continue
                 for (const clip of root.clipsFor(lane)) {
                     if (clip.start < Math.max(startTime, endTime) && clip.end > Math.min(startTime, endTime))
@@ -385,9 +416,30 @@ Item {
         objectName: "gap_" + root.gapIndexName(laneIndex,index)
         x: root.xAt(modelData.start)
         width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
-        height: root.preview.lanesLinked ? 53 : 24
+        height: root.preview.lanesLinked ? root.lanesBottom - y
+            : laneIndex === 0 ? root.videoLaneHeight : root.audioLaneHeight
         color: root.theme.gap
         border.color: root.theme.gapBorder
+        Canvas {
+            x: Math.max(1, -gap.x)
+            y: 1
+            width: Math.max(0, Math.min(gap.width - 1, root.width - gap.x) - x)
+            height: Math.max(0, gap.height - 2)
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                const context = getContext("2d")
+                context.reset()
+                context.clearRect(0, 0, width, height)
+                context.strokeStyle = root.theme.hatch
+                context.beginPath()
+                for (let offset = -height; offset < width; offset += 8) {
+                    context.moveTo(offset, height)
+                    context.lineTo(offset + height, 0)
+                }
+                context.stroke()
+            }
+        }
         MouseArea {
             anchors.fill: parent
             onClicked: function(mouse) {
@@ -400,11 +452,15 @@ Item {
         }
         HoverHandler { id: gapHover }
         Button {
+            id: gapButton
             objectName: "gapRemove_" + root.gapIndexName(gap.laneIndex,gap.index)
             anchors.verticalCenter: parent.verticalCenter
             x: Math.max(0, Math.min(gap.width - width, (Math.max(0, gap.x) + Math.min(root.width, gap.x + gap.width) - width) / 2 - gap.x))
-            width: 24; height: 24; text: "×"
-            visible: gapHover.hovered || hovered
+            width: Math.min(30, Math.max(0, Math.min(root.width, gap.x + gap.width) - Math.max(0, gap.x)))
+            height: 30
+            padding: 3
+            visible: width >= 12 && (gapHover.hovered || hovered) && !root.gestureActive
+            focusPolicy: Qt.NoFocus
             enabled: !root.preview.importing
             onClicked: {
                 const controller = root.preview
@@ -416,6 +472,14 @@ Item {
             Accessible.name: "Remove gap"
             ToolTip.text: "Remove gap"
             ToolTip.visible: hovered
+            contentItem: Item {
+                TrashIcon { anchors.centerIn: parent }
+            }
+            background: Rectangle {
+                radius: 4
+                color: gapButton.hovered ? "#fbdcda" : root.theme.surface
+                border.color: "#b56660"
+            }
         }
     }
     Repeater {
@@ -430,8 +494,8 @@ Item {
             readonly property var clips: root.clipsFor(index)
             y: index === 0 ? root.videoLaneY : root.audioLaneY
             width: root.width
-            height: root.laneHeight
-            visible: index === 0 ? root.preview.hasVideo || !root.preview.lanesLinked : root.preview.hasAudio
+            height: index === 0 ? root.videoLaneHeight : root.audioLaneHeight
+            visible: index === 0 ? root.showVideoLane : root.preview.hasAudio
             Repeater {
                 model: root.preview.lanesLinked ? [] : lane.index === 0 ? root.preview.gaps : root.preview.audioGaps
                 GapItem { laneIndex: lane.index }
@@ -447,6 +511,8 @@ Item {
                     width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
                     height: lane.height; radius: 3
                     z: modelData.selected ? 1 : 0
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name + ", " + modelData.rangeText
                     color:modelData.selected?root.theme.selected:root.theme.clip
                     border.color:modelData.selected?root.theme.accent:root.theme.wave
                     readonly property real visibleStart: Math.max(modelData.start, root.viewStart)
@@ -515,24 +581,40 @@ Item {
                             context.stroke()
                         }
                     }
-                    Label {
-                        x: Math.max(0, -timelineClip.x) + 4
-                        width: Math.max(0, Math.min(timelineClip.width, root.width - timelineClip.x) - x - 4)
-                        height: timelineClip.height
-                        text: timelineClip.modelData.name
-                        textFormat: Text.PlainText
-                        color: root.theme.text
-                        elide: Text.ElideRight
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    Rectangle {
+                        x: Math.max(10, 8 - timelineClip.x)
+                        width: Math.max(0, Math.min(236, Math.max(clipName.implicitWidth, clipRange.implicitWidth) + 6,
+                            timelineClip.width - x - 8, root.width - timelineClip.x - x))
+                        height: caption.implicitHeight + 4
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: lane.index === 0 || !root.preview.hasVideo
-                        background: Rectangle {
-                            width: Math.min(parent.width, parent.implicitWidth + 8)
-                            height: parent.implicitHeight
-                            anchors.centerIn: parent
-                            color: root.theme.caption
-                            radius: 2
+                        color: root.theme.caption
+                        radius: 2
+                        Column {
+                            id: caption
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 3
+                            spacing: 3
+                            Label {
+                                id: clipName
+                                width: parent.width
+                                text: timelineClip.modelData.name
+                                textFormat: Text.PlainText
+                                color: root.theme.text
+                                elide: Text.ElideRight
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: clipRange
+                                width: parent.width
+                                text: timelineClip.modelData.rangeText
+                                color: root.theme.muted
+                                elide: Text.ElideRight
+                                font.pixelSize: 10
+                            }
                         }
                     }
                     MouseArea {
@@ -717,9 +799,8 @@ Item {
                     x: root.xAt(incoming ? incoming.start : 0)
                     width: visible ? (outgoing.end - incoming.start) / root.secondsPerPixel : 0
                     height: lane.height
-                    color: root.theme.accent
-                    opacity: .28
-                    border.color: root.theme.text
+                    color: "#b3cbb9eb"
+                    border.color: "#7c61a4"
                 }
             }
             Repeater {
@@ -732,7 +813,7 @@ Item {
                     width: Math.max(2, (modelData.end - modelData.start) / root.secondsPerPixel)
                     height: lane.height
                     radius: 3
-                    color: "transparent"
+                    color: "#44216baf"
                     border.color: root.theme.accent
                     border.width: 2
                 }
@@ -744,7 +825,7 @@ Item {
                 width: Math.max(2, (root.trimEnd - root.trimStart) / root.secondsPerPixel)
                 height: lane.height
                 radius: 3
-                color: "transparent"
+                color: "#44216baf"
                 border.color: root.theme.accent
                 border.width: 2
             }
@@ -762,10 +843,11 @@ Item {
     Rectangle {
         readonly property real playheadX: root.xAt(root.playheadPosition)
         x: Math.min(root.width - width, playheadX)
-        y: 17; width: 2; height: 59
+        z: 6
+        y: 26; width: 2; height: root.lanesBottom - y
         visible: root.preview.hasClips && playheadX >= 0 && playheadX <= root.width
         color: root.followEnabled ? root.theme.followPlayhead : root.theme.playhead
-        Rectangle { x: -3; y: -3; width: 8; height: 7; radius: 2; color: parent.color }
+        Rectangle { x: -5; y: -5; width: 12; height: 13; radius: 2; color: parent.color }
     }
     ScrollBar {
         id: scroll

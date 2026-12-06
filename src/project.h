@@ -18,6 +18,7 @@ struct Document {
     std::vector<size_t> sourceOrder;
     edit::State timeline;
     double waveformGain = 1.;
+    double volume = 1.;
 };
 
 std::optional<SourceIdentity> sourceIdentity(const QString& path);
