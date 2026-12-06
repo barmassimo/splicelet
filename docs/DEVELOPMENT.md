@@ -86,6 +86,9 @@ For a native self-test with the C++ SDK:
 
 The optional comparison scripts use the Python reference checkout. They
 default to `../splicelet` and accept `-ReferenceRoot` on the suite launcher.
+The C++ executable uses the local SDK throughout the suite. The comparison
+scripts use the reference checkout's `video-tech` runtime for the Python editor
+and its FFmpeg.
 
 ```powershell
 powershell -NoProfile -File scripts/run-tests.ps1
@@ -127,10 +130,12 @@ encoding, source integrity and temporary cleanup. The filesystem must support
 hardlinks. The differential suite covers the common editing behavior. The C++ Join suite
 checks compound effects separately.
 
-For a focused comparison, configure the local runtime paths, then use its Python:
+For a focused comparison, configure the C++ SDK and invoke the comparison
+with the reference checkout's Python interpreter.
 
 ```powershell
-. .\scripts\runtime.ps1 -ReferenceRoot '../splicelet'
+$ReferenceRoot = (Resolve-Path '../splicelet').Path
+. .\scripts\runtime.ps1
 & (Join-Path $ReferenceRoot '.envs\video-tech\python.exe') scripts/verify_editing.py --reference $ReferenceRoot --case audio-resampled
 ```
 

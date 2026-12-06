@@ -22,6 +22,8 @@ def main():
     parser.add_argument('--case',action='append',help='Run only the named case (repeatable).')
     args=parser.parse_args();reference=args.reference.resolve()
     sys.path[:0]=[str(reference),str(reference/'scripts'),str(ROOT/'scripts')]
+    from verify import activate_reference_runtime, generate
+    native_env = activate_reference_runtime(reference)
     import av
     import numpy as np
     from PySide6.QtCore import QCoreApplication
@@ -30,7 +32,6 @@ def main():
     from splicelet.tracks import Tracks
     from splicelet.sources import catalog_entry
     from splicelet.exporting import ExportSpec,ExportTask,track_video_graph
-    from verify import generate
     app=QCoreApplication.instance() or QCoreApplication([])
     output=ROOT/'artifacts'/('editing-tests-'+time.strftime('%Y%m%d-%H%M%S'))
     output.mkdir(parents=True,exist_ok=False);fixtures=output/'fixtures';fixtures.mkdir()
@@ -167,7 +168,8 @@ def main():
         if args.case and name not in args.case:continue
         case=output/name;case.mkdir();script=case/'operations.json';script.write_text(json.dumps(settings),encoding='utf-8')
         try:
-            result=subprocess.run([str(exe),'--edit-probe',str(path),'--script',str(script),'--output',str(case/'native')],capture_output=True,timeout=120)
+            result=subprocess.run([str(exe),'--edit-probe',str(path),'--script',str(script),'--output',str(case/'native')],
+                                  capture_output=True,timeout=120,env=native_env)
             (case/'native.log').write_bytes(result.stdout+result.stderr)
             assert result.returncode==0,result.stderr.decode(errors='replace')
             native=json.loads((case/'native/report.json').read_text())
@@ -266,7 +268,8 @@ def main():
         (output/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8');print(name,'PASS' if result['passed'] else 'FAIL',flush=True)
     assert all(hashlib.sha256(p.read_bytes()).hexdigest()==initial_hashes[p.name] for p in fixtures.iterdir()),'Source media changed'
     if not args.case:
-        gui=subprocess.run([str(exe),'--smoke-test','--edit-smoke','--muted','--output',str(output/'gui'),str(av_path)],capture_output=True,timeout=120)
+        gui=subprocess.run([str(exe),'--smoke-test','--edit-smoke','--muted','--output',str(output/'gui'),str(av_path)],
+                           capture_output=True,timeout=120,env=native_env)
         (output/'gui.log').write_bytes(gui.stdout+gui.stderr)
         gui_report=output/'gui/report.json'
         report['gui']=json.loads(gui_report.read_text()) if gui_report.exists() else {'passed':False,'error':'GUI did not produce a report'}
@@ -274,7 +277,7 @@ def main():
         (output/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         print('GUI','PASS' if report['gui']['passed'] else 'FAIL',flush=True)
         gui=subprocess.run([str(exe),'--smoke-test','--crossfade-smoke','--muted','--output',
-                            str(output/'crossfade-gui'),str(av_path),str(alternate)],capture_output=True,timeout=120)
+                            str(output/'crossfade-gui'),str(av_path),str(alternate)],capture_output=True,timeout=120,env=native_env)
         (output/'crossfade-gui.log').write_bytes(gui.stdout+gui.stderr)
         gui_report=output/'crossfade-gui/report.json'
         report['crossfadeGui']=json.loads(gui_report.read_text()) if gui_report.exists() else {'passed':False,'error':'GUI did not produce a report'}

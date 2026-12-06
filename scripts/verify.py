@@ -17,6 +17,23 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def activate_reference_runtime(reference):
+    """Keep the caller's runtime for native probes and configure the Python reference."""
+    native_env = os.environ.copy()
+    runtime = reference / '.envs/video-tech'
+    library = runtime / 'Library'
+    plugins = library / 'lib/qt6/plugins'
+    os.environ.update({
+        'CONDA_PREFIX': str(runtime),
+        'PATH': os.pathsep.join(map(str, (runtime, library / 'bin', runtime / 'Scripts',
+                                        native_env['PATH']))),
+        'QT_PLUGIN_PATH': str(plugins),
+        'QT_QPA_PLATFORM_PLUGIN_PATH': str(plugins / 'platforms'),
+        'QML_IMPORT_PATH': str(library / 'lib/qt6/qml'),
+    })
+    return native_env
+
+
 def python_probe(reference, source, position, output):
     started = time.perf_counter()
     sys.path.insert(0, str(reference))
@@ -107,14 +124,15 @@ class MemoryCounters(ctypes.Structure):
         'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage', 'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage')]
 
 
-def run_process(command, log, timeout=120):
+def run_process(command, log, timeout=120, env=None):
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     psapi = ctypes.WinDLL('psapi', use_last_error=True)
     psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(MemoryCounters), wintypes.DWORD]
     kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)]*4
     started = time.perf_counter()
     with log.open('w', encoding='utf-8') as stream:
-        process = subprocess.Popen([str(x) for x in command], stdout=stream, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([str(x) for x in command], stdout=stream,
+                                   stderr=subprocess.STDOUT, env=env)
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -154,6 +172,7 @@ def main():
     if args.python_probe:
         python_probe(reference, args.python_probe, args.position, args.output)
         return
+    native_env = activate_reference_runtime(reference)
     output = args.output or ROOT/'artifacts'/('verification-'+time.strftime('%Y%m%d-%H%M%S'))
     output.mkdir(parents=True, exist_ok=False)
     sys.path.insert(0, str(reference/'scripts'))
@@ -194,7 +213,8 @@ def main():
         python_output.mkdir()
         native_output = case/'native'
         try:
-            native_metrics = run_process([exe,'--probe',source,'--output',native_output,'--position',position], case/'native.log')
+            native_metrics = run_process([exe,'--probe',source,'--output',native_output,'--position',position],
+                                         case/'native.log', env=native_env)
             python_metrics = run_process([sys.executable,Path(__file__),'--reference',reference,'--python-probe',source,
                                           '--position',position,'--output',python_output], case/'python.log')
             native = json.loads((native_output/'report.json').read_text())
