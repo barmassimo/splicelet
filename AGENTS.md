@@ -31,8 +31,6 @@
 - Use the C++ project's `VERSION` file as the application version source.
   Update it only for an explicitly requested C++ release. Keep prototype
   build identity separate.
-- Keep the [roadmap](docs/ROADMAP.md) up to date in the same task when features
-  are implemented, verified, or reprioritized.
 
 ## Development and verification
 
