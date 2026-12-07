@@ -1,7 +1,7 @@
 param([string]$ReferenceRoot, [string]$DependencyPrefix)
 . (Join-Path $PSScriptRoot 'runtime.ps1') -DependencyPrefix $DependencyPrefix -ReferenceRoot $ReferenceRoot
 . (Join-Path $PSScriptRoot 'visual-studio.ps1')
-$SpliceletBuild = Join-Path $SpliceletCppRoot 'artifacts\build'
+$SpliceletBuild = Join-Path $SpliceletRoot 'artifacts\build'
 $cache = Join-Path $SpliceletBuild 'CMakeCache.txt'
 $configureOptions = @()
 if (Test-Path -LiteralPath $cache) {
@@ -10,7 +10,7 @@ if (Test-Path -LiteralPath $cache) {
         $configureOptions += '--fresh'
     }
 }
-& $SpliceletCmake @configureOptions -S $SpliceletCppRoot -B $SpliceletBuild -G 'Visual Studio 18 2026' -A x64 "-DCMAKE_PREFIX_PATH=$SpliceletPrefix"
+& $SpliceletCmake @configureOptions -S $SpliceletRoot -B $SpliceletBuild -G 'Visual Studio 18 2026' -A x64 "-DCMAKE_PREFIX_PATH=$SpliceletPrefix"
 if ($LASTEXITCODE) { throw "CMake configuration failed ($LASTEXITCODE)." }
-& $SpliceletCmake --build $SpliceletBuild --config Release --target splicelet-cpp --parallel 4
+& $SpliceletCmake --build $SpliceletBuild --config Release --target splicelet --parallel 4
 if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }

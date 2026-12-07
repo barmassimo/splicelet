@@ -22,7 +22,7 @@ endforeach()
 
 file(GLOB_RECURSE modules "${PACKAGE_DIR}/*.dll")
 file(GET_RUNTIME_DEPENDENCIES
-    EXECUTABLES "${PACKAGE_DIR}/splicelet-cpp.exe" "${PACKAGE_DIR}/ffmpeg.exe"
+    EXECUTABLES "${PACKAGE_DIR}/splicelet.exe" "${PACKAGE_DIR}/ffmpeg.exe"
     MODULES ${modules}
     DIRECTORIES "${PACKAGE_DIR}" "${SDK_BIN}"
     PRE_EXCLUDE_REGEXES ${exclude_imports}

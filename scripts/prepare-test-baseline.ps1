@@ -31,7 +31,8 @@ if ($restored) {
         & (Join-Path $source 'scripts\prepare-sdk.ps1')
     }
     & (Join-Path $source 'scripts\package-portable.ps1') -DependencyPrefix $dependencyPrefix
-    $packages = @(Get-ChildItem (Join-Path $source 'artifacts\portable') -Directory -Filter 'Splicelet-Cpp-win-x64-*')
+    $packages = @(Get-ChildItem (Join-Path $source 'artifacts\portable') -Directory |
+        Where-Object { $_.Name -eq 'Splicelet-win-x64' -or $_.Name -like 'Splicelet-Cpp-win-x64-*' })
     if ($packages.Count -ne 1) { throw "Expected one portable built from $($baseline.Tag)." }
     $PortablePath = $packages[0].FullName
 }
@@ -42,7 +43,11 @@ if ($info.version -ne $baseline.Version -or
     (-not $restored -and ($info.commit -ne $baseline.Commit -or $info.modified -ne $false))) {
     throw "The portable build does not match clean release $($baseline.Tag)."
 }
-foreach ($required in 'splicelet-cpp.exe', 'ffmpeg.exe', 'qt.conf', 'plugins\platforms\qwindows.dll') {
+$executable = 'splicelet.exe'
+if (-not (Test-Path -LiteralPath (Join-Path $PortablePath $executable) -PathType Leaf)) {
+    $executable = 'splicelet-cpp.exe'
+}
+foreach ($required in $executable, 'ffmpeg.exe', 'qt.conf', 'plugins\platforms\qwindows.dll') {
     if (-not (Test-Path -LiteralPath (Join-Path $PortablePath $required) -PathType Leaf)) {
         throw "The portable is missing '$required'."
     }

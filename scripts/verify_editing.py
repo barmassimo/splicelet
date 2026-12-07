@@ -124,7 +124,7 @@ def main():
     app=QCoreApplication.instance() or QCoreApplication([])
     output=ROOT/'artifacts'/('editing-tests-'+time.strftime('%Y%m%d-%H%M%S'))
     output.mkdir(parents=True,exist_ok=False);fixtures=output/'fixtures';fixtures.mkdir()
-    exe=ROOT/'artifacts/build/Release/splicelet-cpp.exe';ffmpeg=reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
+    exe=ROOT/'artifacts/build/Release/splicelet.exe';ffmpeg=reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
     cases, av_path, alternate = editing_cases(ffmpeg, fixtures, args.case)
     initial_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.iterdir()}
     report={'passed':True,'cases':{},'limitations':['Synthetic SDR media; no perceptual listening or clean-machine distribution validation.']}

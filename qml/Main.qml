@@ -934,7 +934,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             Label {
-                text: "C++ prototype built with Qt Quick and FFmpeg.\nYour original sources stay untouched."
+                text: "Built with Qt Quick and FFmpeg.\nYour original sources stay untouched."
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 font.pixelSize: 12

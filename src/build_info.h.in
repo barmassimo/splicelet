@@ -1,5 +1,5 @@
 #pragma once
 #define APP_DISPLAY_VERSION "@DISPLAY_VERSION@"
-#define BUILD_LABEL "Splicelet @DISPLAY_VERSION@ (C++ prototype)"
+#define BUILD_LABEL "Splicelet @DISPLAY_VERSION@"
 #define BUILD_COMMIT "@SOURCE_COMMIT@"
 #define INDEX_CACHE_DIRECTORY "@CMAKE_CURRENT_SOURCE_DIR@/artifacts/source-index"

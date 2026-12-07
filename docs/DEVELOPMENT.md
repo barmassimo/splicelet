@@ -27,8 +27,8 @@ move `artifacts/conda/splicelet-cpp` aside before rerunning it. To use an existi
 SDK with the same Qt/FFmpeg layout, pass `-DependencyPrefix` with its `Library`
 directory to build, launch and packaging.
 
-Double-click [Build Splicelet Cpp.cmd](../Build%20Splicelet%20Cpp.cmd) to update
-the executable used by `Launch Splicelet Cpp.cmd`. Close the application before
+Double-click [Build Splicelet.cmd](../Build%20Splicelet.cmd) to update
+the executable used by `Launch Splicelet.cmd`. Close the application before
 rebuilding. To build and launch from PowerShell, use the commands below.
 
 ```powershell
@@ -42,8 +42,11 @@ PowerShell process; no global PATH or base Conda changes are needed. Generated
 files stay under `artifacts/`. The missing optional Vulkan-header CMake warning
 does not prevent this CPU-preview build.
 
-Output is `artifacts/build/Release/splicelet-cpp.exe`. Use the launch script or
-root CMD launcher to provide its DLL paths. CMake renders the original SVG with
+Output is `artifacts/build/Release/splicelet.exe`. Use the launch script or
+root CMD launcher to provide its DLL paths. Splicelet is a Windows GUI
+executable. When invoking a diagnostic command from PowerShell, pipe its
+output to `Write-Output` so PowerShell waits for it and captures its output.
+CMake renders the original SVG with
 Qt at build time and embeds the resulting icon. The C++ project's `VERSION`
 file is the source of the application version. Update it for a C++ release
 together with the changelog and tag the release commit as `v<version>`.
@@ -58,10 +61,12 @@ script below.
 powershell -NoProfile -File scripts/package-portable.ps1
 ```
 
-The script builds Release and assembles a new folder under `artifacts/portable/`
-with the application, Qt libraries, QML imports and plugins, and FFmpeg and its
-DLLs from the SDK. It adds the x64 Visual C++ runtime from Visual Studio. Copy
-the complete folder and run `splicelet-cpp.exe` directly on Windows x64.
+The script builds Release and assembles the application, Qt libraries, QML
+imports and plugins, FFmpeg and its DLLs, and the x64 Visual C++ runtime. A
+successful build replaces `artifacts/portable/Splicelet-win-x64/`. Close the
+portable app before rebuilding. To run it elsewhere on Windows x64, copy the
+complete folder and open `splicelet.exe` inside it. The editor opens directly
+without a console window.
 Projects still link to media at its saved path, and preferences and caches use
 their usual Windows locations.
 
@@ -81,7 +86,7 @@ For a native self-test with the C++ SDK:
 
 ```powershell
 . .\scripts\runtime.ps1
-& .\artifacts\build\Release\splicelet-cpp.exe --self-test
+& .\artifacts\build\Release\splicelet.exe --self-test | Write-Output
 ```
 
 The full suite compares the current C++ build with a frozen portable release.
@@ -116,8 +121,8 @@ that is at least two seconds long:
 
 ```powershell
 . .\scripts\runtime.ps1
-$navigationOutput = Join-Path $SpliceletCppRoot ('artifacts/navigation-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-& .\artifacts\build\Release\splicelet-cpp.exe --navigation-smoke --muted --output $navigationOutput '<local video>'
+$navigationOutput = Join-Path $SpliceletRoot ('artifacts/navigation-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --navigation-smoke --muted --output $navigationOutput '<local video>' | Write-Output
 ```
 
 It exercises **Edit > Split**, boundary shortcuts, ruler snapping and Alt bypass
@@ -131,8 +136,8 @@ Run the focused timeline visuals smoke with a short local video with audible aud
 
 ```powershell
 . .\scripts\runtime.ps1
-$visualsOutput = Join-Path $SpliceletCppRoot ('artifacts/visuals-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-& .\artifacts\build\Release\splicelet-cpp.exe --visuals-smoke --muted --output $visualsOutput '<local video>'
+$visualsOutput = Join-Path $SpliceletRoot ('artifacts/visuals-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --visuals-smoke --muted --output $visualsOutput '<local video>' | Write-Output
 ```
 
 It checks waveform peaks, thumbnail rendering, Shift+wheel, project persistence
@@ -142,8 +147,8 @@ Run the focused playback controls smoke with a short local video with audible st
 
 ```powershell
 . .\scripts\runtime.ps1
-$playbackOutput = Join-Path $SpliceletCppRoot ('artifacts/playback-controls-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-& .\artifacts\build\Release\splicelet-cpp.exe --playback-controls-smoke --muted --output $playbackOutput '<local video>'
+$playbackOutput = Join-Path $SpliceletRoot ('artifacts/playback-controls-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --playback-controls-smoke --muted --output $playbackOutput '<local video>' | Write-Output
 ```
 
 It checks the frame counter, typed frame-step symbols, volume save/reopen,
@@ -190,8 +195,8 @@ a fresh output directory:
 
 ```powershell
 . .\scripts\runtime.ps1
-$sourcesSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/sources-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-& .\artifacts\build\Release\splicelet-cpp.exe --smoke-test --sources-smoke --muted --output $sourcesSmokeOutput '<first media>' '<second media>' '<third media>'
+$sourcesSmokeOutput = Join-Path $SpliceletRoot ('artifacts/sources-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --smoke-test --sources-smoke --muted --output $sourcesSmokeOutput '<first media>' '<second media>' '<third media>' | Write-Output
 ```
 
 The Sources smoke exercises batch cancellation, file drop with an unreadable
@@ -204,8 +209,8 @@ video, and the second needs audio and video and at least three seconds of media.
 
 ```powershell
 . .\scripts\runtime.ps1
-$projectSmokeOutput = Join-Path $SpliceletCppRoot ('artifacts/project-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-& .\artifacts\build\Release\splicelet-cpp.exe --project-smoke --muted --output $projectSmokeOutput '<first media>' '<second media>' '<third media>'
+$projectSmokeOutput = Join-Path $SpliceletRoot ('artifacts/project-smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --project-smoke --muted --output $projectSmokeOutput '<first media>' '<second media>' '<third media>' | Write-Output
 ```
 
 The project smoke checks the save/reopen round trip, recent projects, saved-state

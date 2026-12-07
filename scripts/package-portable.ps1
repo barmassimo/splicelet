@@ -19,20 +19,22 @@ if ($crt.Count -ne 1 -or -not (Test-Path -LiteralPath $dumpbin -PathType Leaf)) 
 }
 
 & (Join-Path $PSScriptRoot 'build.ps1') -DependencyPrefix $SpliceletPrefix
-$build = Join-Path $SpliceletCppRoot 'artifacts\build'
-$output = Join-Path $SpliceletCppRoot 'artifacts\portable'
+$build = Join-Path $SpliceletRoot 'artifacts\build'
+$output = Join-Path $SpliceletRoot 'artifacts\portable'
 $null = New-Item -ItemType Directory -Path $output -Force
-$package = 'Splicelet-Cpp-win-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-$stage = Join-Path $output ('.stage-' + [guid]::NewGuid().ToString('N'))
+$output = (Resolve-Path -LiteralPath $output).ProviderPath
+$package = Join-Path $output 'Splicelet-win-x64'
+$buildId = [guid]::NewGuid().ToString('N')
+$stage = Join-Path $output ('.stage-' + $buildId)
 $null = New-Item -ItemType Directory -Path $stage
-$exe = Join-Path $stage 'splicelet-cpp.exe'
-Copy-Item -LiteralPath (Join-Path $build 'Release\splicelet-cpp.exe') -Destination $exe
+$exe = Join-Path $stage 'splicelet.exe'
+Copy-Item -LiteralPath (Join-Path $build 'Release\splicelet.exe') -Destination $exe
 Copy-Item -LiteralPath $env:SPLICELET_FFMPEG -Destination $stage
-Copy-Item -LiteralPath (Join-Path $SpliceletCppRoot 'LICENSE'), (Join-Path $build 'build_info.json') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $SpliceletRoot 'LICENSE'), (Join-Path $build 'build_info.json') -Destination $stage
 
 $plugins = Join-Path $stage 'plugins'
 & $deploy --release --no-patchqt --no-compiler-runtime --no-ffmpeg --skip-plugin-types qmltooling `
-    --include-plugins qsvg,qsvgicon,qoffscreen --qtpaths $qtpaths --qmldir (Join-Path $SpliceletCppRoot 'qml') `
+    --include-plugins qsvg,qsvgicon,qoffscreen --qtpaths $qtpaths --qmldir (Join-Path $SpliceletRoot 'qml') `
     --plugindir $plugins --verbose 0 $exe
 if ($LASTEXITCODE) { throw "Qt deployment failed ($LASTEXITCODE). See '$stage'." }
 
@@ -55,5 +57,43 @@ foreach ($required in 'plugins\platforms\qwindows.dll', 'qml\QtQuick\Controls\Ba
         throw "Qt deployment did not include '$required'. See '$stage'."
     }
 }
-Rename-Item -LiteralPath $stage -NewName $package
-Write-Host "Portable build: $(Join-Path $output $package)"
+# Keep the previous package available until the replacement has been assembled.
+$previous = Join-Path $output ('.previous-' + $buildId)
+$savedPrevious = $false
+if (Test-Path -LiteralPath $package) {
+    $item = Get-Item -LiteralPath $package -Force
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "The portable destination '$package' must be a regular directory. See '$stage'."
+    }
+    try {
+        [IO.Directory]::Move($package, $previous)
+        $savedPrevious = $true
+    } catch {
+        throw "Could not move the previous portable at '$package'. Close Splicelet and retry. $($_.Exception.Message)"
+    }
+}
+try {
+    [IO.Directory]::Move($stage, $package)
+} catch {
+    if ($savedPrevious -and -not (Test-Path -LiteralPath $package)) {
+        try {
+            [IO.Directory]::Move($previous, $package)
+        } catch {
+            throw "Could not publish the new portable or restore the previous one. The previous package is at '$previous' and the new one is at '$stage'. $($_.Exception.Message)"
+        }
+    }
+    throw
+}
+if ($savedPrevious) {
+    try {
+        $previousItem = Get-Item -LiteralPath $previous -Force
+        if ($previousItem.Parent.FullName -ne $output -or
+            ($previousItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The backup is outside the expected package directory or is a reparse point.'
+        }
+        [IO.Directory]::Delete($previousItem.FullName, $true)
+    } catch {
+        Write-Warning "The new portable is ready, but the previous package could not be removed from '$previous'. $($_.Exception.Message)"
+    }
+}
+Write-Host "Portable build: $package"

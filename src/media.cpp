@@ -355,7 +355,7 @@ void video(const Index& source, double position, bool playing, Cancel cancelled,
             if (playing && clock && result.end <= clock()) return;
             result.width = frame->width; result.height = frame->height;
             const size_t bytes = size_t(frame->width) * frame->height * 3;
-            if (bytes > 512ULL * 1024 * 1024) throw std::runtime_error("Video frame exceeds prototype memory limit.");
+            if (bytes > 512ULL * 1024 * 1024) throw std::runtime_error("Video frame exceeds the memory limit.");
             result.rgb.resize(bytes);
             scale.p = sws_getCachedContext(scale.p, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
                 frame->width, frame->height, AV_PIX_FMT_RGB24, SWS_BICUBIC, nullptr, nullptr, nullptr);

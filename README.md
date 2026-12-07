@@ -1,6 +1,6 @@
-# Splicelet C++ prototype
+# Splicelet
 
-A Windows prototype of Splicelet using C++20 and Qt Quick/QML. Import local
+A Windows video editor using C++20 and Qt Quick/QML. Import local
 media into the Sources library, place sources on the timeline, split, trim and
 move clips, and overlap two clips for an automatic audio
 and video crossfade. Join clips and apply fades over the whole result. Export
@@ -13,8 +13,8 @@ Requires Visual Studio Community 2026 with x64 C++ and CMake tools. The one-time
 installation to create the project-local Qt/FFmpeg environment. Setup, build,
 launch and portable packaging work with the C++ checkout alone.
 
-Double-click [Build Splicelet Cpp.cmd](Build%20Splicelet%20Cpp.cmd) to build the
-local executable, then double-click `Launch Splicelet Cpp.cmd` to open it. Close
+Double-click [Build Splicelet.cmd](Build%20Splicelet.cmd) to build the
+local executable, then double-click `Launch Splicelet.cmd` to open it. Close
 Splicelet before rebuilding.
 
 From this directory in PowerShell:
@@ -22,7 +22,7 @@ From this directory in PowerShell:
 ```powershell
 powershell -NoProfile -File scripts/prepare-sdk.ps1
 powershell -NoProfile -File scripts/build.ps1
-& '.\Launch Splicelet Cpp.cmd'
+& '.\Launch Splicelet.cmd'
 ```
 
 Use **Ctrl+I** or drop a local media file into the workspace. Preview calls
@@ -33,9 +33,11 @@ audio when present.
 
 Double-click [Build Splicelet Portable.cmd](Build%20Splicelet%20Portable.cmd).
 
-Copy the resulting folder from `artifacts/portable/` and open
-`splicelet-cpp.exe` inside it. The folder includes Qt, FFmpeg and the x64
-Visual C++ runtime DLLs. See [portable packaging](docs/DEVELOPMENT.md#portable-packaging).
+Open `splicelet.exe` in `artifacts/portable/Splicelet-win-x64/` to start the
+editor directly.
+Each successful build replaces that folder. Close the portable app before
+rebuilding. The folder includes Qt, FFmpeg and the x64 Visual C++ runtime DLLs.
+See [portable packaging](docs/DEVELOPMENT.md#portable-packaging).
 
 - [User interactions](docs/MANUAL.md)
 - [Architecture](docs/ARCHITECTURE.md)

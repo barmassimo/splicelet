@@ -149,9 +149,12 @@ def main():
     decoder = decoder_cases(current_ffmpeg, decoder_fixtures, fixture)
     editing, av_path, alternate = editing_cases(current_ffmpeg, edit_fixtures)
     sources = {path: checksum(path) for path in (*decoder_fixtures.iterdir(), *edit_fixtures.iterdir(), fixture)}
-    current = ROOT / 'artifacts/build/Release/splicelet-cpp.exe'
+    current = ROOT / 'artifacts/build/Release/splicelet.exe'
+    baseline_exe = baseline / current.name
+    if not baseline_exe.is_file():
+        baseline_exe = baseline / 'splicelet-cpp.exe'
     portable_env = portable_environment()
-    programs = {'current': (current, None), 'baseline': (baseline / current.name, portable_env)}
+    programs = {'current': (current, None), 'baseline': (baseline_exe, portable_env)}
     report = {'baseline': str(baseline), 'passed': True, 'cases': {}}
 
     def run_case(name, probe, source, options, compare):

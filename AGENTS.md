@@ -1,4 +1,4 @@
-# C++ prototype development
+# Splicelet development
 
 ## Project conventions
 
@@ -29,8 +29,8 @@
   accepted audio/video processing require agreement with the user before
   implementation.
 - Use the C++ project's `VERSION` file as the application version source.
-  Update it only for an explicitly requested C++ release. Keep prototype
-  build identity separate.
+  Update it only for an explicitly requested C++ release. Keep build metadata
+  separate from the release version.
 
 ## Development and verification
 
@@ -39,7 +39,7 @@
   and refactoring.
 - Use scripts/build.ps1 when a build is needed.
 - After changes that require a build, rebuild the standard executable used by
-  `Launch Splicelet Cpp.cmd` without waiting for a separate request. If the running
+  `Launch Splicelet.cmd` without waiting for a separate request. If the running
   application locks that executable, notify the user immediately and say that
   the standard launcher still opens the previous build. Ask the user to close
   the application so the standard build can be retried. A separate verification

@@ -1,4 +1,4 @@
-"""Compare the native prototype with the unchanged Python decoder on synthetic media."""
+"""Compare the native and Python decoders on synthetic media."""
 from __future__ import annotations
 
 import argparse
@@ -201,7 +201,7 @@ def main():
     test_fixture.ROOT = ROOT
     fixture = test_fixture.ensure_fixture()
     ffmpeg = reference/'.envs/video-tech/Library/bin/ffmpeg.exe'
-    exe = ROOT/'artifacts/build/Release/splicelet-cpp.exe'
+    exe = ROOT/'artifacts/build/Release/splicelet.exe'
     fixtures = output/'fixtures'
     fixtures.mkdir()
     cases = decoder_cases(ffmpeg, fixtures, fixture)

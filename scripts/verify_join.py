@@ -42,7 +42,7 @@ def assert_pixel(actual, expected, tolerance=1):
 
 def main():
     ffmpeg = Path(os.environ["SPLICELET_FFMPEG"])
-    exe = ROOT/"artifacts/build/Release/splicelet-cpp.exe"
+    exe = ROOT/"artifacts/build/Release/splicelet.exe"
     output = Path(tempfile.mkdtemp(prefix="join-tests-", dir=ROOT/"artifacts"))
     print("Join evidence:", output, flush=True)
 

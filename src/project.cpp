@@ -11,7 +11,7 @@
 
 namespace project {
 namespace {
-[[noreturn]] void invalid() { throw std::runtime_error("Invalid Splicelet C++ project data."); }
+[[noreturn]] void invalid() { throw std::runtime_error("Invalid Splicelet project data."); }
 
 QJsonArray array(const QJsonValue& value) {
     if (!value.isArray()) invalid();
@@ -168,7 +168,7 @@ Document read(const QString& path) {
     if (root["format"] == "splicelet")
         throw std::runtime_error("This project was saved by Splicelet Python. Open it in the Python application.");
     if (root["format"] != "splicelet-cpp" || root["version"] != 1)
-        throw std::runtime_error("This file is not a supported Splicelet C++ project.");
+        throw std::runtime_error("This file is not a supported Splicelet project.");
     Document document;
     if (root.contains("waveformGain")) {
         document.waveformGain = root["waveformGain"].toDouble();

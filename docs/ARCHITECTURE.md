@@ -1,6 +1,6 @@
 # Architecture
 
-This editing prototype covers multi-source timelines, independent audio/video
+Splicelet supports multi-source timelines, independent audio/video
 editing and automatic crossfades. C++ owns the media backend. Qt Quick/QML
 owns the window and navigation controls.
 

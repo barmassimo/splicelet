@@ -225,7 +225,7 @@ and cancels the worker. Cancelling either export dialog creates no export.
 
 ## Running the portable build
 
-Open `splicelet-cpp.exe` from the generated [portable folder](DEVELOPMENT.md#portable-packaging).
+Open `splicelet.exe` from the generated [portable folder](DEVELOPMENT.md#portable-packaging).
 Keep the complete folder together when moving it. Preferences and caches use
 the usual Windows locations. Bring the media files separately when moving a
 project, and keep them at their saved paths.

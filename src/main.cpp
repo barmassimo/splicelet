@@ -799,7 +799,9 @@ int main(int argc, char** argv) {
         for (int i=1;i<argc;++i) if (QByteArray(argv[i])=="--probe" || QByteArray(argv[i])=="--edit-probe" || QByteArray(argv[i])=="--self-test") headless = true;
         if (headless && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM","offscreen");
         QGuiApplication app(argc,argv);
-        app.setApplicationName("Splicelet C++ Prototype"); app.setOrganizationName("SpliceletCppPrototype");
+        app.setApplicationName("Splicelet");
+        app.setOrganizationName("Splicelet");
+        app.setApplicationDisplayName("Splicelet");
         app.setApplicationVersion(APP_DISPLAY_VERSION);
         app.setWindowIcon(QIcon(":/assets/splicelet.svg"));
         QQuickStyle::setStyle("Basic");
@@ -809,7 +811,7 @@ int main(int argc, char** argv) {
             QFontDatabase::addApplicationFont(fonts+"consola.ttf");
         }
         QCommandLineParser parser;
-        parser.setApplicationDescription("Splicelet native preview feasibility prototype");
+        parser.setApplicationDescription("Splicelet video editor");
         parser.addHelpOption(); parser.addVersionOption();
         parser.addPositionalArgument("source","Optional local media or .splicelet project file.");
         parser.addOption({"muted","Disable device output and use the wall clock."});

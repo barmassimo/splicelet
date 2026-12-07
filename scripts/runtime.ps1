@@ -1,17 +1,24 @@
 param([string]$DependencyPrefix, [string]$ReferenceRoot)
 $ErrorActionPreference = 'Stop'
-$SpliceletCppRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$SpliceletRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if ($ReferenceRoot) {
     if ($DependencyPrefix) { throw 'Specify either -DependencyPrefix or -ReferenceRoot.' }
     $ReferenceRoot = (Resolve-Path -LiteralPath $ReferenceRoot).Path
     $DependencyPrefix = Join-Path $ReferenceRoot '.envs\video-tech\Library'
 }
 if (-not $DependencyPrefix) {
-    $sdk = Join-Path $SpliceletCppRoot 'artifacts\conda\splicelet-cpp'
+    $sdk = Join-Path $SpliceletRoot 'artifacts\conda\splicelet-cpp'
     $lock = Join-Path $PSScriptRoot 'sdk-win-64.lock'
     $state = Join-Path $sdk 'conda-meta\splicelet-sdk-lock.sha256'
+    # Windows PowerShell may start without the Get-FileHash command available.
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $lockHash = [BitConverter]::ToString($sha256.ComputeHash([IO.File]::ReadAllBytes($lock))).Replace('-', '')
+    } finally {
+        $sha256.Dispose()
+    }
     if (-not (Test-Path -LiteralPath $state -PathType Leaf) -or
-        (Get-Content -LiteralPath $state -Raw).Trim() -ne (Get-FileHash -LiteralPath $lock).Hash) {
+        (Get-Content -LiteralPath $state -Raw).Trim() -ne $lockHash) {
         throw 'Set up the local SDK first: powershell -NoProfile -File scripts/prepare-sdk.ps1'
     }
     $DependencyPrefix = Join-Path $sdk 'Library'

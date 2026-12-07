@@ -16,6 +16,12 @@
 #include <utility>
 
 namespace {
+QSettings recentProjectSettings() {
+    // Keep reading and writing the existing recent-project list.
+    return QSettings(QSettings::defaultFormat(),QSettings::UserScope,
+        "SpliceletCppPrototype","Splicelet C++ Prototype");
+}
+
 edit::Lane track(int lane) { return lane == 1 ? edit::Lane::Audio : edit::Lane::Video; }
 
 qint64 blackFramesBefore(double start, double end, double cadence,
@@ -90,7 +96,7 @@ Preview::Preview(FrameProvider* provider, bool muted, QString indexCacheDirector
     timer_.setTimerType(Qt::PreciseTimer);
     timer_.start(8);
     audioStatus_ = outputDisabled_ ? "Muted (wall clock)" : "No source";
-    recentProjects_ = QSettings().value("recentProjects").toStringList().mid(0,10);
+    recentProjects_ = recentProjectSettings().value("recentProjects").toStringList().mid(0,10);
     connect(this,&Preview::exportChanged,this,&Preview::changed);
     connect(this,&Preview::editChanged,this,&Preview::dirtyChanged);
     connect(this,&Preview::sourcesChanged,this,[this] {
@@ -286,7 +292,7 @@ void Preview::rememberProject(const QUrl& url) {
     recentProjects_.removeIf([&](const QString& entry) { return entry.compare(path,Qt::CaseInsensitive) == 0; });
     recentProjects_.prepend(path);
     if (recentProjects_.size() > 10) recentProjects_.removeLast();
-    QSettings().setValue("recentProjects",recentProjects_);
+    recentProjectSettings().setValue("recentProjects",recentProjects_);
     Q_EMIT projectChanged();
 }
 void Preview::showProjectError(const QString& message) {

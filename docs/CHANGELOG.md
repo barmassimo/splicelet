@@ -13,7 +13,7 @@
 
 ### Added
 
-- Separate C++/Qt Quick prototype for single-source video/audio preview, timeline
+- Separate C++/Qt Quick application for single-source video/audio preview, timeline
   navigation, frame stepping, playback and import cancellation.
 - Direct FFmpeg-library indexing/decoding, bounded workers and an audio-device clock.
 - Local Visual Studio build/launch scripts and synthetic decoder comparisons

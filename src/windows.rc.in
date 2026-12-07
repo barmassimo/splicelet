@@ -12,11 +12,11 @@ BEGIN
  BEGIN
   BLOCK "040904b0"
   BEGIN
-   VALUE "FileDescription", "Splicelet C++ prototype"
+   VALUE "FileDescription", "Splicelet"
    VALUE "FileVersion", "@DISPLAY_VERSION@"
    VALUE "ProductName", "Splicelet"
    VALUE "ProductVersion", "@DISPLAY_VERSION@"
-   VALUE "OriginalFilename", "splicelet-cpp.exe"
+   VALUE "OriginalFilename", "splicelet.exe"
   END
  END
  BLOCK "VarFileInfo"
