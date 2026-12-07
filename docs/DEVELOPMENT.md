@@ -18,7 +18,7 @@ Conda downloads Qt, FFmpeg and their dependencies from the explicit Windows x64
 archive. Setup creates `artifacts/conda/splicelet-cpp`, uses
 `artifacts/conda/pkgs` as its package cache and configures the Qt deployment
 tools within that environment. Build, launch and packaging use its `Library`
-directory directly, without activating Conda or checking out Splicelet Python.
+directory directly, without activating Conda.
 
 If Conda is installed in a custom location, pass `-CondaPython` with the path
 to `python.exe` in its base installation. Setup reuses an environment prepared
@@ -46,8 +46,7 @@ Output is `artifacts/build/Release/splicelet-cpp.exe`. Use the launch script or
 root CMD launcher to provide its DLL paths. CMake renders the original SVG with
 Qt at build time and embeds the resulting icon. The C++ project's `VERSION`
 file is the source of the application version. Update it for a C++ release
-together with the changelog and tag the release commit as `v<version>`. The
-Python project maintains its own version.
+together with the changelog and tag the release commit as `v<version>`.
 
 ## Portable packaging
 
@@ -108,78 +107,9 @@ MP4 outputs. The current build runs the native self-test, Join and GUI
 smoke checks. The C++ Conda environment provides the test interpreter. The
 portable runs with its bundled Qt and FFmpeg.
 
-### Historical comparison with Python
-
-Run `scripts/run-tests.ps1 -PythonReference` to compare the two implementations.
-The checkout defaults to `../splicelet`. Specify `-ReferenceRoot` to select
-another checkout. Its `video-tech` environment supplies the Python editor and
-its FFmpeg, while the C++ executable uses its local SDK.
-
-This runs native sample-rounding/irregular-PTS/exact-time checks, then compares C++ and the
-unchanged Python decoder in isolated subprocesses. It verifies the reference
-integration fixture's manifest and generates additional short synthetic media
-under a unique `artifacts/verification-*` directory. No private recording is needed.
-FFmpeg is invoked as a process for fixture generation and application export.
-
-Comparisons cover beginning/late/tail seeks, video-only sources, VFR holds,
-mono 44.1 kHz AAC, a nonzero timestamp origin with resampling, and audio gaps.
-They compare complete PTS/anchor indexes, origin/duration, the first eight
-decoded RGB frames and up to one second of float PCM at each requested position.
-Exact equality is required; there is no tolerance masking PCM or pixel differences.
-
-Each case records index time, first-frame latency, subprocess wall/CPU time and
-peak working set. Index caches are isolated, so Python does not reuse an old
-index. C++ indexes both streams in one pass; Python follows its existing
-multi-pass/cache-writing implementation. These are comparisons of the current
-implementations, not a measurement of the language alone. They are single-run,
-low-resolution synthetic measurements, not an editor-wide performance claim.
-
-`scripts/verify_editing.py` adds isolated `artifacts/editing-tests-*` evidence:
-model states after every operation, reserves/IDs/history, linked selection, leading/
-internal/trailing gaps, empty timelines, VFR, 29.97 fps and resampled/audio-only material.
-Trim comparisons cover both edges, VFR, resampled audio, retained source ranges
-and Undo/Redo. The `crossfade-trim` case verifies creating and removing overlaps
-by trimming, rejected containment and triple overlaps, and full and partial export.
-Crossfade comparisons use sources with different dimensions,
-cadences and sample rates and exercise whole, selected and partial exports. Frame navigation is compared against the Python timeline
-schedule, including gaps.
-It compares full short-montage RGB schedules and PCM, exact video filter strings,
-and decoded MP4 PTS/pixels/audio against the unchanged Python exporter. Cases also
-cover one-frame/partial/selected exports, a frozen snapshot during edits, existing
-destinations and hardlink aliases, destination races, cancellation during PCM and
-encoding, source integrity and temporary cleanup. The filesystem must support
-hardlinks. The differential suite covers the common editing behavior. The C++ Join suite
-checks compound effects separately.
-
 The first baseline, `v2.0.0-test-baseline`, points to the 2.0.0 release commit.
-The complete qualification suite passed against Python commit
-`b808ce259ca12395039e862ac3f2f443923b28bb` with the compact Join smoke test
-corrected to scroll its controls into view. Promote future baselines by
-qualifying the candidate with the full suite and creating a new annotated
-versioned tag that records the comparison reference. Keep earlier tags at
-their original commits.
-
-For a focused comparison, configure the C++ SDK and invoke the comparison
-with the reference checkout's Python interpreter.
-
-```powershell
-$ReferenceRoot = (Resolve-Path '../splicelet').Path
-. .\scripts\runtime.ps1
-& (Join-Path $ReferenceRoot '.envs\video-tech\python.exe') scripts/verify_editing.py --reference $ReferenceRoot --case audio-resampled
-```
-
-Use `--case normalize-audio --case normalize-crossfade` to compare decoded AAC
-against Python for shared and independent gain, attenuation, silence, selected
-and partial windows, fades and overlaps. These cases also check an invalid level
-and cancellation while preparing normalized PCM.
-
-Omit `--case` to run all montage cases and the editing-window smoke. The editing
-smoke uses generated short media and actual QML mouse/key events for splitting,
-selection, Delete, Undo/Redo, gap closure and trim. It checks a black gap,
-exercises scope and normalization controls, exports the montage and cancels the
-unsaved-close dialog. Evidence is
-in the comparison folder's `gui/` subdirectory. Native save-dialog interaction and
-subjective listening still need manual verification.
+To promote a new baseline, qualify the candidate with the full suite and create
+a new annotated baseline tag. Keep earlier tags at their original commits.
 
 Run the focused timeline navigation smoke with a short local video with audio
 that is at least two seconds long:
@@ -286,21 +216,19 @@ name focus and persistence, D, Ctrl-drag, and the leading/trailing space dialog.
 The Ctrl-drag check presses and releases Ctrl while the pointer is stationary
 outside the original clip and verifies the move and copy cursors.
 The native self-test checks adjacent and mixed-lane duplication, compound IDs
-and Undo. The project smoke also checks
-that a Python project, a malformed timeline and a missing source leave the
-current project intact. The smoke isolates recent-project settings and puts
-the project files, cache and timeline screenshot in its output folder.
+and Undo. The project smoke also checks that an unsupported project format,
+a malformed timeline and a missing source leave the current project intact.
+The smoke isolates recent-project settings and puts the project files, cache
+and timeline screenshot in its output folder.
 
 ## Limits and distribution
 
-No full-editor, high-resolution, sustained playback, HDR/color-management or
-clean-machine distribution equivalence has been established. Projects created
-by the Python application require that application. Exact-time overflow is
-reported rather than silently rounded; arbitrary-precision Python timing equivalence outside the tested range
-has not been established. Windows x64 MSVC intrinsics implement checked wide
-intermediates; ARM and other compiler targets are not supported.
+Full-editor high-resolution sustained playback, HDR/color management and
+clean-machine distribution remain unverified. Exact-time arithmetic reports
+overflow. Checked wide intermediates use Windows x64 MSVC intrinsics, and
+Windows x64 with MSVC is the supported build target.
 
 The root license is inherited from Splicelet. Qt, FFmpeg and their dependencies
-retain their own terms. Reusing the current environment does not resolve the
-reference project's pending binary-distribution licensing questions. Keep
-executables, DLLs, environments, logs and fixtures out of public source downloads.
+retain their own terms. Binary distribution requires a separate licensing
+review. Keep executables, DLLs, environments, logs and fixtures out of public
+source downloads.

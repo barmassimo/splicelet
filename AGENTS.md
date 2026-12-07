@@ -3,14 +3,9 @@
 ## Project conventions
 
 - Keep code, comments, UI and documentation in English.
-- Use the Python application as the initial specification for features,
-  shortcuts and window/panel organization. Visual styling may differ.
-  For already migrated functionality, use the accepted C++ implementation
-  and project documentation as the working reference, including previously
-  agreed differences. Consult the Python source when needed for the requested
-  change or compatibility. Keep the Python checkout read-only. Notify the user
-  before implementing a new functional, shortcut or organizational difference
-  from the Python reference.
+- Use the accepted C++ implementation and project documentation as the working
+  specification for features, shortcuts, and window and panel organization.
+  Follow the requested behavior when implementing changes.
 - Read the relevant sections of [Architecture](docs/ARCHITECTURE.md) before
   changing component boundaries or media timing.
 - Use the project-local Conda SDK and the existing Visual Studio tools.
@@ -29,15 +24,15 @@
   audio sample anchors; never derive exact cuts or frame counts from
   duration * fps.
 - Preserve worker cancellation, stale-job protection and bounded decoded queues.
-- Editing/export must preserve the Python reference's ranges, gap semantics,
+- Editing/export must preserve the accepted C++ ranges, gap semantics,
   offline resampler lifecycle and encoding settings. Further changes to
   accepted audio/video processing require agreement with the user before
   implementation.
 - Use the C++ project's `VERSION` file as the application version source.
   Update it only for an explicitly requested C++ release. Keep prototype
   build identity separate.
-- Keep the [migration roadmap](docs/ROADMAP.md) up to date in the same task
-  when reference features are implemented, verified, or reprioritized.
+- Keep the [roadmap](docs/ROADMAP.md) up to date in the same task when features
+  are implemented, verified, or reprioritized.
 
 ## Development and verification
 
@@ -55,8 +50,8 @@
   A build or functional test is unnecessary.
 - For visual QML changes, build as needed and inspect the affected layout.
   For changes to menus, shortcuts, focus or dragging, run a focused smoke test when needed.
-  Keep media-processing and Python/C++ comparison tests focused on changes that can affect
-  their results.
+  Keep media-processing and baseline comparison tests focused on changes that
+  can affect their results.
 - Run focused tests for changes to logic, timing, media processing or export.
   Select the relevant existing test scripts or native self-test, using the
   project's runtime setup. Preserve the existing correctness requirements.
@@ -64,10 +59,10 @@
   only when explicitly requested by the user.
   If focused tests cannot adequately cover a significant
   regression risk, recommend running the full suite
-  rather than executing it automatically. Use targeted Python/C++
-  comparisons when needed to verify processing semantics or migration
-  compatibility. See [Development](docs/DEVELOPMENT.md) for test commands
-  and coverage.
+  rather than executing it automatically. Use targeted comparisons with the
+  C++ baseline when needed to verify processing behavior or release
+  compatibility. See [Development](docs/DEVELOPMENT.md) for test commands and
+  coverage.
 - Distinguish numerical PCM checks from physical-device listening.
 - Keep command output concise. Inspect detailed logs only when diagnosing
   a relevant failure. Collect detailed verification evidence under

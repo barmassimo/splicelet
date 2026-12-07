@@ -4,8 +4,7 @@ A Windows prototype of Splicelet using C++20 and Qt Quick/QML. Import local
 media into the Sources library, place sources on the timeline, split, trim and
 move clips, and overlap two clips for an automatic audio
 and video crossfade. Join clips and apply fades over the whole result. Export
-MP4 from linked or independently edited audio and video lanes. The Python
-editor remains the reference application.
+MP4 from linked or independently edited audio and video lanes.
 
 ## Build and launch
 
@@ -27,7 +26,8 @@ powershell -NoProfile -File scripts/build.ps1
 ```
 
 Use **Ctrl+I** or drop a local media file into the workspace. Preview calls
-FFmpeg libraries directly. Export runs FFmpeg with the reference encoding settings.
+FFmpeg libraries directly. Export runs FFmpeg to encode H.264 video and AAC
+audio when present.
 
 ## Portable Windows build
 

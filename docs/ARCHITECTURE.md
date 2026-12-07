@@ -1,28 +1,29 @@
 # Architecture
 
 This editing prototype covers multi-source timelines, independent audio/video
-editing and automatic crossfades. C++ owns the media backend; Qt Quick/QML owns the window and
-navigation controls. It reuses the original icon and QML theme.
+editing and automatic crossfades. C++ owns the media backend. Qt Quick/QML
+owns the window and navigation controls.
 
 ## Media core
 
 `media` uses only the C++ standard library and linked FFmpeg libraries:
-libavformat, libavcodec, libavutil, libswscale and libswresample. Preview does
-not spawn ffmpeg.exe or embed Python. Export separately launches ffmpeg.exe.
-Source inputs are existing local regular
-files, opened read-only with FFmpeg's file protocol.
+libavformat, libavcodec, libavutil, libswscale and libswresample. Preview calls
+these libraries directly. Export launches `ffmpeg.exe` as a separate process.
+Source inputs are existing local regular files, opened read-only with FFmpeg's
+file protocol.
 
 Indexing demuxes the source once, decoding the first video and audio streams.
-Increasing video PTS and rational stream time bases define frame positions;
-the final interval uses the reference editor's container-end convention when
-available, otherwise decoded duration information. Counts do not come from FPS.
+Increasing video PTS and rational stream time bases define frame positions and
+counts. The final interval uses the reported container end if it falls after
+the last frame PTS, otherwise it uses decoded timing information.
 
-Audio indexes associate source PTS with decoded sample positions. Rounding
-corrections within one source time-base tick follow the Python reader's rules;
-larger gaps remain meaningful. The output is packed stereo float PCM at 48 kHz,
-with explicit silence for missing intervals. Montage rendering uses a fresh
-reader/resampler for each retained interval, matching the reference offline
-lifecycle, and flushes when that interval finishes.
+Audio indexes associate source PTS with decoded sample positions. The indexer
+aligns a block to the expected sample cursor if the difference is within one
+source time-base tick plus one sample. Larger discontinuities retain their
+timestamp-derived positions. The output is packed stereo float PCM at 48 kHz,
+with explicit silence for missing intervals. Offline montage rendering opens
+a fresh reader and resampler for each retained interval and flushes the
+resampler at the end of that interval.
 
 Frames convert on the CPU to RGB24. The controller copies them into QImages
 and applies source rotation; QML fits the image using display aspect ratio.
@@ -42,9 +43,9 @@ list with unique IDs, preserving exact ranges and effects. Source grids remain
 shared. Audio-only source edits use decoded block anchors.
 
 Source edges and project positions use reduced signed 64-bit rationals with
-checked arithmetic and 128-bit intermediate comparisons. Overflow is an explicit
-error rather than an approximate cut. QML and decoder boundaries use float seconds,
-retaining the reference's boundary tolerances.
+checked arithmetic and 128-bit intermediate comparisons. Overflow produces an
+explicit error. QML and decoder interfaces use floating-point seconds, with
+small tolerances when comparing positions near indexed boundaries.
 
 Split selects the right clip and preserves reserves. Trim maps the dragged edge
 to the nearest permitted indexed source edge while anchoring the opposite edge.
@@ -85,13 +86,14 @@ fade for the corresponding stream and any crossfade at the parent level. Each bl
 full overlap for its linear weights, including during partial export. PCM gain
 uses absolute project sample indices. Preview keeps source readers across
 overlaps and prebuffers incoming ranges, including at straight cuts. It opens
-one future audio reader as soon as a slot is available, matching the reference
-player even across long clips and gaps, and video readers up to two seconds
-ahead of the compositor. Current readers take priority within each lane's
-limit of eight readers. Offline export uses fresh readers for each interval.
+one future audio reader as soon as a slot is available, even across long clips
+and gaps. It opens video readers up to two seconds ahead of the compositor.
+Current readers take priority within each lane's limit of eight readers.
+Offline export uses fresh readers for each interval.
 Both paths bound reader buffers.
-Source seek conversion reproduces Python's decimal-seconds-to-PTS truncation,
-avoiding an accidental advance to the following AAC packet at block boundaries.
+Source seeks divide the decimal seconds value by the stream time base and
+truncate toward zero to get a PTS. This prevents a seek just below an AAC
+packet boundary from rounding up to the next packet.
 For long Matroska audio seeks in preview, a separate demuxer can use video
 cues to find nearby audio index entries. It supplies them to the normal audio
 seek only when they match the indexed audio anchors on both sides. The
@@ -191,7 +193,8 @@ One final encode uses H.264 CRF 18 / veryfast / yuv420p and, when present,
 AAC 320 kbit/s. Optional sample-peak normalization measures the stereo PCM as
 it is written, after offline fades and overlaps within the export window.
 The final FFmpeg command applies a constant shared or per-channel gain before
-AAC encoding, using the reference's six-decimal dB calculation.
+AAC encoding. The calculation rounds the measured peak level to six decimal
+places in dB and formats the resulting gain to six decimal places.
 
 Existing destinations, source paths and aliases are rejected. A unique
 `.video-export-*` directory on the destination volume holds temporary PCM, MP4

@@ -3,7 +3,8 @@
 ## 2.0.0 - 2026-12-06
 
 - Start independent C++ releases. The C++ project's `VERSION` file is the
-  source of its application version. Python remains the comparison reference.
+  source of its application version. Regression comparisons use a tagged C++
+  release baseline.
 
 - Provision the native SDK in the C++ checkout from a conda-forge lock with
   SHA-256 hashes. Use the local SDK to build and launch the app and assemble
@@ -15,7 +16,8 @@
 - Separate C++/Qt Quick prototype for single-source video/audio preview, timeline
   navigation, frame stepping, playback and import cancellation.
 - Direct FFmpeg-library indexing/decoding, bounded workers and an audio-device clock.
-- Local Visual Studio build/launch scripts and synthetic Python/native comparisons.
+- Local Visual Studio build/launch scripts and synthetic decoder comparisons
+  against the Python implementation during migration.
 - Linked single-source splitting, clip selection, deletion with gaps, explicit
   gap removal and atomic Undo/Redo, with montage preview and unsaved-change prompts.
 - Linked clip trimming and extension on indexed source edges, with drag feedback
@@ -27,9 +29,10 @@
 - Clip Properties panel with separate audio and video fade-in and fade-out controls.
 - Unlink audio for independent clip editing, lane crossfades and gap closure,
   with mixed-lane selection and separate preview/export mappings.
-- Full/selection-window MP4 export using the reference FFmpeg pipeline, frozen
+- Full/selection-window MP4 export using FFmpeg, with frozen
   snapshots, cancellation, source protection and destination-race safeguards.
-- Differential montage, PCM and decoded-export checks against Python.
+- Differential montage, PCM and decoded-export checks used during migration
+  to verify parity with the Python implementation.
 - Sources library with ordered batch import, repeatable placement via drag or
   append, independent row ordering, and undoable removal of unused sources.
 - Background source waveforms and keyframe thumbnails with a persistent preview
@@ -39,14 +42,14 @@
 - Stereo playback peak meter, mute with volume recall, and per-project listening
   volume up to 200%.
 - Full-screen preview with F11 and double-click, and a Help shortcuts dialog.
-- Reference-style panel, timeline and transport layout, including an indexed
+- Panel, timeline and transport layout, including an indexed
   frame counter, filename-only recent-project entries and scope-specific export
   filenames. Split is available from the Edit menu, the scissors button and S.
 
 ### Fixed
 
-- Source seeks reproduce Python's decimal-to-PTS truncation at AAC block edges,
-  avoiding an unintended skipped packet after a split.
+- Source seeks truncate the conversion from decimal seconds to stream PTS,
+  avoiding an unintended skipped AAC packet after a split near a block boundary.
 - Frame-step keys prefer the typed symbol on keyboard layouts where shifted
   `>` reports the same physical key as `<`. Five-second jumps choose the
   nearest indexed position.
