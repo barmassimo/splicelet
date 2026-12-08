@@ -733,7 +733,7 @@ ApplicationWindow {
                     TabBar {
                         id: sideTabs
                         objectName: "sidePanelTabs"
-                        currentIndex: 1
+                        currentIndex: 0
                         Layout.fillWidth: true
                         SideTab { objectName: "sourcesTab"; text: "Sources" }
                         SideTab { objectName: "propertiesTab"; text: "Properties"; showsSliders: true }

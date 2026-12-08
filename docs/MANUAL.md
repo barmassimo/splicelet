@@ -1,7 +1,7 @@
 # Splicelet user manual
 
 The editor keeps **File**, **Edit**, **View** and **Help** visible above the
-workspace. The left panel shows the **Sources** tab to the left of **Properties**.
+workspace. The left panel opens on **Sources**, with **Properties** beside it.
 The preview has a light background and sits on the right, with the timeline,
 playback controls and status below it. When space is tight, the editing and
 listening controls wrap below the transport.
