@@ -196,9 +196,12 @@ The final FFmpeg command applies a constant shared or per-channel gain before
 AAC encoding. The calculation rounds the measured peak level to six decimal
 places in dB and formats the resulting gain to six decimal places.
 
-Existing destinations, source paths and aliases are rejected. A unique
+Source paths and aliases are rejected as destinations. A unique
 `.video-export-*` directory on the destination volume holds temporary PCM, MP4
-and logs. Windows publication cannot replace a destination created during rendering.
+and logs. Windows publishes the completed MP4 by moving it into place.
+Replacing an existing file requires confirmation and a destination identity
+check before rendering and again before publication. Publication without
+confirmation cannot replace a destination created during rendering.
 Cancellation requests FFmpeg shutdown, then terminate/kill fallback; a finalization
 lock orders cancellation against publication. Cleanup validates the temporary name,
 canonical parent and absence of reparse points before removal. Export notifications

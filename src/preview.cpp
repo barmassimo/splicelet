@@ -1033,26 +1033,44 @@ QUrl Preview::exportFileUrl(bool selected) const {
     return QUrl::fromLocalFile(file.dir().filePath(file.completeBaseName()+suffix+".mp4"));
 }
 void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,double level,bool independent) {
-    if(exporting_||importing_||!hasClips()||!destination.isLocalFile())return;
+    if(exporting_||importing_||pendingExport_||!hasClips()||!destination.isLocalFile())return;
     try {
         double start=0,end=duration();
         if(selected){auto window=timeline_->selectionWindow();if(!window)throw std::runtime_error("Select clips to export.");start=window->first;end=window->second;}
         const auto& primary = primarySource();
-        auto path=exporting::validateDestination(QString::fromStdString(primary->path),destination.toLocalFile());
         exporting::Spec spec{primary,timeline_->parts(),duration(),start,end,sources_};
         if (normalize) spec.normalization = exporting::Normalization{level,independent};
         if (!lanesLinked()) spec.audioParts = timeline_->parts(edit::Lane::Audio);
         spec.activeSources = timeline_->sourceOrder();
+        auto target = exporting::inspectDestination(spec, destination.toLocalFile());
+        if (target.existing) {
+            const auto path = QDir::toNativeSeparators(target.path);
+            pendingExport_ = PendingExport{std::move(spec), std::move(target)};
+            Q_EMIT exportOverwriteRequested(path);
+        } else {
+            startExport(std::move(spec), std::move(target));
+        }
+    }catch(const std::exception& e){
+        exportStatusError_=true;exportStatus_=QString::fromUtf8(e.what());Q_EMIT exportChanged();
+    }
+}
+void Preview::confirmExportOverwrite(bool overwrite) {
+    auto pending = std::exchange(pendingExport_, std::nullopt);
+    if (overwrite && pending)
+        startExport(std::move(pending->spec), std::move(pending->destination));
+}
+void Preview::startExport(exporting::Spec spec, exporting::Destination destination) {
+    try {
         if(exportThread_.joinable())exportThread_.join();
-        exportCancelled_=false;exporting_=true;exportProgress_=0;exportStatusError_=false;
-        exportStatus_="Preparing export...";Q_EMIT exportChanged();
+        exportCancelled_=false;
         auto executable=exporting::ffmpegExecutable();
-        exportThread_=std::jthread([this,spec,path,executable] {
+        exportThread_=std::jthread([this,spec=std::move(spec),destination=std::move(destination),executable] {
+            const auto approved = destination.existing ? std::optional{destination} : std::nullopt;
             QElapsedTimer notify;notify.start();
-            auto result=exporting::render(spec,path,executable,exportCancelled_,finalizeLock_,[&](double progress,const QString& message) {
+            auto result=exporting::render(spec,destination.path,executable,exportCancelled_,finalizeLock_,[&](double progress,const QString& message) {
                 if(notify.elapsed()<100&&progress<1)return;notify.restart();
                 QMetaObject::invokeMethod(this,[this,progress,message]{if(!closed_){exportProgress_=progress;exportStatus_=message;Q_EMIT exportChanged();}},Qt::QueuedConnection);
-            });
+            }, approved);
             QMetaObject::invokeMethod(this,[this,result] {
                 if (closed_) return;
                 exporting_ = false;
@@ -1061,6 +1079,8 @@ void Preview::exportTo(const QUrl& destination,bool selected,bool normalize,doub
                 Q_EMIT exportChanged();
             },Qt::QueuedConnection);
         });
+        exporting_=true;exportProgress_=0;exportStatusError_=false;
+        exportStatus_="Preparing export...";Q_EMIT exportChanged();
     }catch(const std::exception& e){
         exportStatusError_=true;exportStatus_=QString::fromUtf8(e.what());Q_EMIT exportChanged();
     }

@@ -11,6 +11,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <numeric>
 #include <windows.h>
 
@@ -223,16 +224,48 @@ void cleanup(const QString& path,const QString& parent) {
     if(!QDir(path).removeRecursively())error("Could not remove the validated export temporary directory.");
 }
 }
-QString validateDestination(const QString& source,const QString& destination) {
-    QFileInfo src(source),dest(destination);
-    if(!src.isFile())error("The original source is unavailable.");
-    if(dest.exists()||dest.isSymLink())error("The destination already exists. Choose a new name.");
-    QString parent=dest.dir().canonicalPath();
-    if(parent.isEmpty()||!QFileInfo(parent).isDir())error("The destination folder does not exist.");
-    QString resolved=QDir(parent).filePath(dest.fileName());
-    if(resolved.compare(src.canonicalFilePath(),Qt::CaseInsensitive)==0)error("The original file cannot be used as the destination.");
-    if(dest.suffix().compare("mp4",Qt::CaseInsensitive)!=0)error("Choose a file name with the .mp4 extension.");
-    return resolved;
+Destination inspectDestination(const Spec& spec,const QString& destination) {
+    const QFileInfo dest(destination);
+    const auto parent = dest.dir().canonicalPath();
+    if (parent.isEmpty()) error("The destination folder does not exist.");
+    if (dest.suffix().compare("mp4",Qt::CaseInsensitive) != 0)
+        error("Choose a file name with the .mp4 extension.");
+    Destination result{QDir(parent).filePath(dest.fileName()), std::nullopt};
+    const HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(result.path.utf16()), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool read = GetFileInformationByHandle(handle, &info);
+        CloseHandle(handle);
+        if (!read) error("Could not inspect the export destination.");
+        if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+            error("Choose a regular file as the export destination.");
+        const auto combine = [](DWORD high, DWORD low) { return (quint64(high) << 32) | low; };
+        result.existing = Destination::ExistingFile{info.dwVolumeSerialNumber,
+            combine(info.nFileIndexHigh, info.nFileIndexLow), combine(info.nFileSizeHigh, info.nFileSizeLow),
+            combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime)};
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        error("Could not inspect the export destination.");
+    }
+
+    const std::filesystem::path target(result.path.toStdWString());
+    const auto checkSource = [&](const media::Index& source) {
+        const QFileInfo original(QString::fromStdString(source.path));
+        if (!original.isFile()) error("The original source is unavailable.");
+        std::error_code failure;
+        if (result.path.compare(original.canonicalFilePath(), Qt::CaseInsensitive) == 0 ||
+            (result.existing && std::filesystem::equivalent(target, original.filesystemAbsoluteFilePath(), failure)))
+            error("The original file cannot be used as the destination.");
+        if (failure) error("Could not check the destination against the original source.");
+    };
+    checkSource(*spec.source);
+    if (spec.activeSources) {
+        for (const size_t id : *spec.activeSources) checkSource(*spec.sources.at(id));
+    } else {
+        for (const auto& source : spec.sources) checkSource(*source);
+    }
+    return result;
 }
 QStringList command(const Spec& spec,const QString& executable,const QString& pcm,const QString& rendered,
     const QString& transitions,const QString& audioFilter) {
@@ -264,21 +297,21 @@ QStringList command(const Spec& spec,const QString& executable,const QString& pc
     return args;
 }
 Result render(const Spec& spec,const QString& destination,const QString& executable,std::atomic<bool>& cancelled,
-    std::mutex& finalizeLock,const Progress& progress) {
+    std::mutex& finalizeLock,const Progress& progress,const std::optional<Destination>& approvedOverwrite) {
     QString directory,parent;Result result;
     try {
         if(!spec.source||(spec.parts.empty()&&spec.partsFor(edit::Lane::Audio).empty())||spec.end<=spec.start)error("Add a clip to the timeline before exporting.");
         if (spec.normalization && (!std::isfinite(spec.normalization->level) || spec.normalization->level > 0.))
             error("Normalization level must be a finite number less than or equal to 0 dBFS.");
         if(!QFileInfo(executable).isFile())error("FFmpeg is unavailable. Start the application with its launcher.");
-        QString dest=validateDestination(QString::fromStdString(spec.source->path),destination);
-        if (spec.activeSources) {
-            for (size_t id : *spec.activeSources)
-                validateDestination(QString::fromStdString(spec.sources.at(id)->path),dest);
-        } else {
-            for (const auto& source : spec.sources)
-                validateDestination(QString::fromStdString(source->path),dest);
+        const auto target = inspectDestination(spec, destination);
+        if (approvedOverwrite) {
+            if (target != *approvedOverwrite || !target.existing)
+                error("The export destination changed. Choose the destination again.");
+        } else if (target.existing) {
+            error("The destination already exists. Choose a new name.");
         }
+        const auto& dest = target.path;
         parent=QFileInfo(dest).dir().canonicalPath();
         QTemporaryDir temp(QDir(parent).filePath(".video-export-XXXXXX"));temp.setAutoRemove(false);
         if(!temp.isValid())error("Could not create the export temporary directory.");
@@ -345,12 +378,17 @@ Result render(const Spec& spec,const QString& destination,const QString& executa
             }
             std::lock_guard lock(finalizeLock);
             if(!cancelled) {
-                if(!MoveFileExW(reinterpret_cast<LPCWSTR>(rendered.utf16()),reinterpret_cast<LPCWSTR>(dest.utf16()),0))
-                    error("Could not publish the export. The destination may have been created during rendering.");
+                if (approvedOverwrite && inspectDestination(spec, dest) != target)
+                    error("The export destination changed during rendering. Choose the destination again.");
+                const DWORD flags = approvedOverwrite ? MOVEFILE_REPLACE_EXISTING : 0;
+                if (!MoveFileExW(reinterpret_cast<LPCWSTR>(rendered.utf16()),
+                                 reinterpret_cast<LPCWSTR>(dest.utf16()), flags))
+                    error(approvedOverwrite ? "Could not replace the export destination."
+                        : "Could not publish the export. The destination may have been created during rendering.");
                 result={"success","Exported: "+dest};if(progress)progress(1.,"Completed");
             }
         }
-        if(cancelled)result={"cancelled","Export cancelled."};
+        if(cancelled && result.state.isEmpty())result={"cancelled","Export cancelled."};
     } catch(const std::exception& e) {result={"error",QString::fromUtf8(e.what())};}
     if(!directory.isEmpty())try{cleanup(directory,parent);}catch(const std::exception& e){result={"error",QString::fromUtf8(e.what())};}
     return result;

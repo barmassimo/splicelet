@@ -22,11 +22,22 @@ struct Spec {
     }
 };
 struct Result { QString state,message; };
+struct Destination {
+    struct ExistingFile {
+        quint32 volume;
+        quint64 index, size, lastWrite;
+        bool operator==(const ExistingFile&) const = default;
+    };
+    QString path;
+    std::optional<ExistingFile> existing;
+    bool operator==(const Destination&) const = default;
+};
 using Progress=std::function<void(double,const QString&)>;
 QString ffmpegExecutable();
-QString validateDestination(const QString& source,const QString& destination);
+Destination inspectDestination(const Spec&,const QString& destination);
 QStringList command(const Spec&,const QString& executable,const QString& pcm,const QString& rendered,
     const QString& transitions={},const QString& audioFilter={});
 Result render(const Spec&,const QString& destination,const QString& executable,
-    std::atomic<bool>& cancelled,std::mutex& finalizeLock,const Progress& progress={});
+    std::atomic<bool>& cancelled,std::mutex& finalizeLock,const Progress& progress={},
+    const std::optional<Destination>& approvedOverwrite={});
 }

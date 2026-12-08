@@ -17,7 +17,7 @@ ApplicationWindow {
     property bool restoreMaximized: false
     readonly property bool fileDialogsClosed: !preview.openingProject && !picker.visible
         && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
-        && !savePicker.visible && !exportOptions.visible && !discardDialog.visible && !about.visible
+        && !savePicker.visible && !exportOptions.visible && !overwriteDialog.visible && !discardDialog.visible && !about.visible
         && !spaceDialog.visible && !shortcutsDialog.visible
     readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing && !timeField.activeFocus
     readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
@@ -176,6 +176,19 @@ ApplicationWindow {
             color: tab.checked ? theme.surface : tab.hovered ? theme.hover : "transparent"
             border.color: tab.checked ? theme.border : "transparent"
         }
+    }
+    component StatusLabel: Label {
+        id: statusLabel
+        property bool isError: false
+        textFormat: Text.PlainText
+        color: isError ? theme.error : theme.muted
+        font.bold: isError
+        font.pixelSize: 11
+        elide: Text.ElideMiddle
+        Accessible.name: text
+        ToolTip.text: text
+        ToolTip.visible: statusHover.hovered && truncated
+        HoverHandler { id: statusHover }
     }
     function choose() {
         properties.finishName()
@@ -649,10 +662,40 @@ ApplicationWindow {
         onAccepted:preview.exportTo(selectedFile,exportOptions.selected,exportOptions.normalize,
                                     exportOptions.level,exportOptions.independent)
     }
+    Dialog {
+        id: overwriteDialog
+        objectName: "exportOverwriteDialog"
+        property string path
+        title: "Confirm overwrite"
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(480, root.width - 40)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            standardButton(Dialog.Ok).text = "Overwrite"
+            standardButton(Dialog.Ok).objectName = "confirmExportOverwrite"
+            standardButton(Dialog.Cancel).forceActiveFocus()
+        }
+        onAccepted: preview.confirmExportOverwrite(true)
+        onRejected: preview.confirmExportOverwrite(false)
+        Label {
+            width: parent.width
+            text: "This file already exists. Do you want to overwrite it?\n\n" + overwriteDialog.path
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+        }
+    }
+    Connections {
+        target: preview
+        function onExportOverwriteRequested(path) {
+            overwriteDialog.path = path
+            overwriteDialog.open()
+        }
+    }
     DropArea {
         objectName: "fileImportDropArea"
         anchors.fill: parent
-        enabled: !preview.exporting && !preview.openingProject
+        enabled: !preview.exporting && !preview.openingProject && !overwriteDialog.visible
         onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
         onDropped: function(drop) {
             if (drop.hasUrls && drop.urls.length) {
@@ -881,6 +924,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
+            id: statusRow
             objectName: "statusRow"
             Layout.fillWidth: true
             Layout.preferredHeight: 24
@@ -891,34 +935,38 @@ ApplicationWindow {
                 Layout.preferredWidth: 20
                 Layout.preferredHeight: 20
             }
-            Label {
+            StatusLabel {
                 objectName: "statusText"
-                readonly property string fullStatus: [preview.status, preview.exportStatus].filter(Boolean).join(" · ")
-                function formatStatus(message, error) {
-                    const escaped = message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-                    return error && escaped ? '<b><font color="' + theme.error + '">' + escaped + '</font></b>' : escaped
-                }
-                text: [formatStatus(preview.status, preview.statusError),
-                    formatStatus(preview.exportStatus, preview.exportStatusError)].filter(Boolean).join(" · ")
-                textFormat: Text.StyledText
-                color: root.mutedInk
-                elide: Text.ElideMiddle
+                text: preview.status
+                isError: preview.statusError
                 Layout.fillWidth: true
-                font.pixelSize: 11
-                Accessible.name: fullStatus
-                ToolTip.text: fullStatus
-                ToolTip.visible: statusHover.hovered && truncated
-                HoverHandler { id: statusHover }
             }
             ProgressBar {
-                visible: preview.importing || preview.exporting
+                visible: preview.importing
                 indeterminate: preview.openingProject
-                value: preview.exporting ? preview.exportProgress : preview.progress
+                value: preview.progress
                 Layout.preferredWidth: 140
             }
-            Label { visible: preview.exporting; text: Math.round(preview.exportProgress * 100) + " %"; color: theme.muted; font.pixelSize: 11 }
             ActionButton { text: preview.openingProject ? "Cancel opening" : "Cancel import"; visible: preview.importing; onClicked: preview.cancelImport() }
-            ActionButton { text: "Cancel"; visible: preview.exporting; implicitHeight: 24; padding: 3; onClicked: preview.cancelExport() }
+            RowLayout {
+                visible: preview.exporting || preview.exportStatus.length > 0
+                spacing: statusRow.spacing
+                StatusLabel {
+                    objectName: "exportStatusText"
+                    text: preview.exportStatus
+                    isError: preview.exportStatusError
+                    horizontalAlignment: Text.AlignRight
+                    Layout.maximumWidth: statusRow.width * (preview.exporting ? 0.3 : 0.5)
+                }
+                ProgressBar {
+                    objectName: "exportProgressBar"
+                    visible: preview.exporting
+                    value: preview.exportProgress
+                    Layout.preferredWidth: 140
+                }
+                Label { visible: preview.exporting; text: Math.round(preview.exportProgress * 100) + " %"; color: theme.muted; font.pixelSize: 11 }
+                ActionButton { text: "Cancel"; visible: preview.exporting; implicitHeight: 24; padding: 3; onClicked: preview.cancelExport() }
+            }
         }
     }
     Item {

@@ -1347,10 +1347,61 @@ int main(int argc, char** argv) {
                             !level || level->property("text").toString() != "-1")
                             throw std::runtime_error("Normalization options were not reset.");
                         QTest::keyClick(window,Qt::Key_Escape);
-                        preview.exportTo(QUrl::fromLocalFile(folder+"/edited.mp4"));phase=18;
+                        save(folder+"/edited.mp4", "Previous export");
+                        preview.exportTo(QUrl::fromLocalFile(folder+"/edited.mp4"));
+                        phaseTime.restart();phase=180;
+                    } else if ((phase==180 || phase==182 || phase==184) && phaseTime.elapsed()>150) {
+                        auto* overwrite = window->findChild<QObject*>("exportOverwriteDialog");
+                        auto* confirm = findVisual(window->contentItem(), "confirmExportOverwrite");
+                        if (!overwrite || !overwrite->property("visible").toBool() || !confirm ||
+                            !confirm->isVisible() || preview.isExporting())
+                            throw std::runtime_error("Replacing an existing export did not ask for confirmation.");
+                        if (phase==180) {
+                            window->grabWindow().save(folder+"/export-overwrite.png");
+                            QTest::keyClick(window, Qt::Key_Escape);
+                        } else {
+                            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                confirm->mapToScene({confirm->width()/2, confirm->height()/2}).toPoint());
+                            if (!preview.isExporting())
+                                throw std::runtime_error("Confirming the replacement did not start the export.");
+                            if (phase==182) preview.cancelExport();
+                        }
+                        if (phase!=184) {
+                            phaseTime.restart();
+                            ++phase;
+                            return;
+                        }
+                        auto* exportStatus = findVisual(window->contentItem(), "exportStatusText");
+                        auto* exportProgress = findVisual(window->contentItem(), "exportProgressBar");
+                        if (!preview.isExporting() || !exportStatus || !exportProgress ||
+                            !exportStatus->isVisible() || !exportProgress->isVisible() ||
+                            exportStatus->parentItem() != exportProgress->parentItem())
+                            throw std::runtime_error("Export progress and its message did not appear together.");
+                        window->grabWindow().save(folder+"/export-progress.png");
+                        phase=18;
+                    } else if ((phase==181 || phase==183) && !preview.isExporting() && phaseTime.elapsed()>150) {
+                        QFile previousExport(folder+"/edited.mp4");
+                        if (!previousExport.open(QIODevice::ReadOnly) || previousExport.readAll()!="Previous export")
+                            throw std::runtime_error("Declining or cancelling the export changed the existing file.");
+                        previousExport.close();
+                        if (phase==183 && preview.exportStatus()!="Export cancelled.")
+                            throw std::runtime_error("The replacement export did not report cancellation.");
+                        preview.exportTo(QUrl::fromLocalFile(folder+"/edited.mp4"));
+                        phaseTime.restart();
+                        ++phase;
                     } else if(phase==18&&!preview.isExporting()) {
-                        if(!QFileInfo::exists(folder+"/edited.mp4")||!preview.exportStatus().startsWith("Exported:"))
+                        if(QFileInfo(folder+"/edited.mp4").size()<=QByteArray("Previous export").size()||
+                           !preview.exportStatus().startsWith("Exported:"))
                             throw std::runtime_error("GUI export failed: "+preview.exportStatus().toStdString());
+                        auto* editorStatus = findVisual(window->contentItem(), "statusText");
+                        auto* exportStatus = findVisual(window->contentItem(), "exportStatusText");
+                        auto* exportProgress = findVisual(window->contentItem(), "exportProgressBar");
+                        if (!editorStatus || !exportStatus || !exportProgress || !exportStatus->isVisible() ||
+                            exportProgress->isVisible() || editorStatus->property("text").toString() != preview.status() ||
+                            exportStatus->property("text").toString() != preview.exportStatus() ||
+                            exportStatus->mapToScene({0, 0}).x() <= editorStatus->mapToScene({0, 0}).x())
+                            throw std::runtime_error("The export result did not replace the progress controls on the right.");
+                        window->grabWindow().save(folder+"/export-status.png");
                         window->close();phaseTime.restart();phase=19;
                     } else if(phase==19&&phaseTime.elapsed()>200) {
                         auto* dialog=window->findChild<QObject*>("discardChangesDialog");

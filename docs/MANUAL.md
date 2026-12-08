@@ -215,13 +215,18 @@ project data are unaffected.
 
 Export produces a new MP4 using H.264 CRF 18 / veryfast / yuv420p and, when audio
 is present, stereo 48 kHz AAC at 320 kbit/s. Missing video becomes black; gaps
-contain black/silence. Existing destinations and source aliases are rejected.
+contain black/silence. If the destination already exists, confirm the
+replacement before exporting. Splicelet renders to a temporary file and
+replaces the destination only after a successful render. Original source
+files and their aliases are protected.
 The output folder must have room for temporary float PCM, lossless video for
 processed spans and the rendered MP4.
 
-The progress bar, percentage and **Cancel** button appear below the timeline. Later edits do not
-affect an export already started. Closing during export asks for confirmation
-and cancels the worker. Cancelling either export dialog creates no export.
+Export messages, the progress bar, percentage and **Cancel** button appear on
+the right below the timeline. The export result replaces the progress
+controls when the job ends. Later edits do not affect an export already
+started. Closing during export asks for confirmation and cancels the worker.
+Cancelling either export dialog creates no export.
 
 ## Running the portable build
 

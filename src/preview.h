@@ -178,6 +178,7 @@ public:
     Q_INVOKABLE void redo();
     Q_INVOKABLE void exportTo(const QUrl& destination,bool selected=false,bool normalize=false,
                               double level=-1.,bool independent=false);
+    Q_INVOKABLE void confirmExportOverwrite(bool overwrite);
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE QString formatTime(double seconds) const;
     Q_INVOKABLE void close();
@@ -188,6 +189,7 @@ Q_SIGNALS:
     void editChanged();
     void dirtyChanged();
     void exportChanged();
+    void exportOverwriteRequested(const QString& path);
     void sourcesChanged();
     void waveformGainChanged();
     void listeningChanged();
@@ -197,6 +199,7 @@ Q_SIGNALS:
     void projectChanged();
     void projectError(const QString& message);
 private:
+    void startExport(exporting::Spec spec, exporting::Destination destination);
     struct ImportJob { uint64_t generation; std::string path; bool project = false; };
     void loadProject(const ImportJob& job, const media::Cancel& stale);
     void rememberProject(const QUrl& url);
@@ -257,6 +260,11 @@ private:
     QString importPath_;
     QStringList importErrors_;
     std::shared_ptr<edit::Model> timeline_;
+    struct PendingExport {
+        exporting::Spec spec;
+        exporting::Destination destination;
+    };
+    std::optional<PendingExport> pendingExport_;
     std::jthread exportThread_;
     std::atomic<bool> exportCancelled_{false};
     std::mutex finalizeLock_;
