@@ -141,8 +141,9 @@ $visualsOutput = Join-Path $SpliceletRoot ('artifacts/visuals-smoke-' + (Get-Dat
 ```
 
 It checks waveform peaks, thumbnail rendering and placement while scrolling
-with Follow at two zoom levels, Shift+wheel, project persistence and reuse of
-the preview cache. The output folder includes a timeline screenshot.
+with Follow at two zoom levels, Shift+wheel panning, Alt+wheel waveform zoom,
+project persistence and reuse of the preview cache. The output folder includes
+a timeline screenshot.
 
 Run the focused playback controls smoke with a short local video with audible stereo audio:
 

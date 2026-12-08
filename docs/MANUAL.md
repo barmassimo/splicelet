@@ -111,8 +111,8 @@ Projects save listening volume. Mute is a session setting. Neither changes expor
 | Zoom around the pointer | Ctrl+wheel |
 | Zoom around the viewport center | Ctrl++ / Ctrl+-, Ctrl+=, or the zoom buttons below the timeline |
 | Fit the selection, or the full project when nothing is selected | Z |
-| Pan | Mouse wheel, two-finger scrolling, or the horizontal scrollbar |
-| Enlarge waveform drawing, 1×–256× | Shift+wheel over the audio lane |
+| Pan | Mouse wheel, Shift+wheel, two-finger scrolling, or the horizontal scrollbar |
+| Enlarge waveform drawing, 1×–256× | Alt+wheel over the audio lane |
 | Keep the playhead centered while zoomed | F or **View > Follow** |
 
 Drag near a viewport edge to scroll while moving or trimming a clip, scrubbing,

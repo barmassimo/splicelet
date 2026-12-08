@@ -97,10 +97,11 @@ Item {
             wheel.accepted = false
             return
         }
+        const panOnly = wheel.modifiers & Qt.ShiftModifier
         const factor = Math.pow(1.35, angles / 120 || pixels / 40)
-        if (wheel.modifiers & Qt.ControlModifier)
+        if (!panOnly && (wheel.modifiers & Qt.ControlModifier))
             zoom(factor, x)
-        else if ((wheel.modifiers & Qt.ShiftModifier) && preview.hasAudio
+        else if (!panOnly && (wheel.modifiers & Qt.AltModifier) && preview.hasAudio
                  && y >= audioLaneY && y < audioLaneY + audioLaneHeight)
             preview.waveformGain *= factor
         else

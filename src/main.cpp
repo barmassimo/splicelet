@@ -328,12 +328,34 @@ void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, c
     timeline->setProperty("followEnabled", false);
     auto* waveform = findVisual(window->contentItem(), "waveform_0");
     require(waveform && waveform->isVisible(), "Timeline waveform canvas is missing.");
-    const auto pos = waveform->mapToScene({waveform->width()/2, waveform->height()/2}).toPoint();
-    QWheelEvent wheel(pos, window->mapToGlobal(pos), {}, {0, 120}, Qt::NoButton,
-                     Qt::ShiftModifier, Qt::NoScrollPhase, false);
-    QCoreApplication::sendEvent(window, &wheel);
+    const auto wheel = [&](double y, int delta, Qt::KeyboardModifiers modifiers) {
+        const auto pos = timeline->mapToScene({timeline->width() / 2, y}).toPoint();
+        QWheelEvent event(pos, window->mapToGlobal(pos), {}, {0, delta}, Qt::NoButton,
+                          modifiers, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &event);
+    };
+    const double audioY = waveform->mapToItem(timeline, {0, waveform->height() / 2}).y();
+    const double videoY = timeline->property("videoLaneY").toDouble() + 20;
+    const double zoom = preview.duration() / 2;
+    const auto verifyPan = [&](double y, Qt::KeyboardModifiers modifiers) {
+        timeline->setProperty("zoomDuration", zoom);
+        timeline->setProperty("viewStart", 0.);
+        wheel(y, -120, modifiers);
+        require(timeline->property("viewStart").toDouble() > 0 &&
+                timeline->property("visibleDuration").toDouble() == zoom && preview.waveformGain() == 1.,
+                "The wheel should pan without changing timeline or waveform zoom.");
+    };
+    verifyPan(audioY, Qt::ShiftModifier);
+    verifyPan(videoY, Qt::ShiftModifier);
+    verifyPan(audioY, Qt::ShiftModifier | Qt::AltModifier);
+    verifyPan(audioY, Qt::ShiftModifier | Qt::ControlModifier);
+    verifyPan(videoY, Qt::AltModifier);
+    const auto beforeWaveformZoom = timeline->property("viewStart").toDouble();
+    wheel(audioY, 120, Qt::AltModifier);
     require(std::abs(preview.waveformGain() - 1.35) < 1e-8 && preview.dirty() && range() == peaks,
-            "Shift+wheel should change the drawing and mark the project dirty.");
+            "Alt+wheel should change the drawing and mark the project dirty.");
+    require(timeline->property("viewStart").toDouble() == beforeWaveformZoom,
+            "Alt+wheel over audio should not pan the timeline.");
 
     QDir cache(folder + "/visuals");
     const auto files = cache.entryInfoList({"*.bin"}, QDir::Files);

@@ -1081,8 +1081,8 @@ ApplicationWindow {
                         ] },
                         { title: "Timeline view", entries: [
                             ["Ctrl++ / Ctrl+- / Ctrl+=", "Zoom in or out around the viewport center"],
-                            ["Ctrl+wheel", "Zoom around the pointer"], ["Wheel / two-finger scroll", "Pan the timeline"],
-                            ["Shift+wheel over audio", "Adjust vertical waveform zoom"],
+                            ["Ctrl+wheel", "Zoom around the pointer"], ["Wheel / Shift+wheel / two-finger scroll", "Pan the timeline"],
+                            ["Alt+wheel over audio", "Adjust vertical waveform zoom"],
                             ["Z", "Fit the selection or project"], ["F", "Toggle centered playhead follow"]
                         ] }
                     ]
