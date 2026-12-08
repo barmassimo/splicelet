@@ -123,8 +123,9 @@ Importing media or opening a project resets the timeline view.
 
 The audio lane shows combined stereo source peaks before fades and listening
 volume. Waveform zoom changes only the drawing and is saved with the project.
-Video thumbnails use sparse keyframes and can repeat when zoomed in. Previews
-are generated in the background and cached under `artifacts/visuals`.
+Video thumbnails stay anchored to their clip as the timeline scrolls. They use
+sparse keyframes and can repeat when zoomed in. Previews are generated in the
+background and cached under `artifacts/visuals`.
 
 ## Selection and editing
 

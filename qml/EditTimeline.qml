@@ -519,10 +519,17 @@ Item {
                     readonly property real visibleEnd: Math.min(modelData.end, root.viewStart + root.visibleDuration)
                     readonly property real visualWidth: Math.max(0, (visibleEnd - visibleStart) / root.secondsPerPixel)
                     readonly property real visualX: root.xAt(visibleStart) - x
+                    // Keep the grid anchored to the clip and allow for partial tiles at both viewport edges.
+                    readonly property real tileCount: Math.max(1, Math.ceil(
+                        (modelData.end - modelData.start) / root.secondsPerPixel / Math.max(48, root.width / 126)))
+                    readonly property real tileDuration: (modelData.end - modelData.start) / tileCount
+                    readonly property real firstTile: Math.floor((visibleStart - modelData.start) / tileDuration)
+                    readonly property int visibleTileCount: visibleEnd > visibleStart
+                        ? Math.min(tileCount, Math.ceil((visibleEnd - modelData.start) / tileDuration)) - firstTile : 0
                     readonly property var thumbnails: {
                         const revision = root.preview.visualsRevision
-                        return lane.index === 0 && visualWidth > 0
-                                ? root.preview.thumbnailColumns(index, visibleStart, visibleEnd, Math.ceil(visualWidth / 48))
+                        return lane.index === 0 && visibleTileCount > 0
+                                ? root.preview.thumbnailColumns(index, tileDuration, firstTile, visibleTileCount)
                                 : []
                     }
                     Repeater {
@@ -530,9 +537,10 @@ Item {
                         Image {
                             required property int index
                             required property url modelData
-                            objectName: "thumbnail_" + timelineClip.index + "_" + index
-                            readonly property real tileWidth: timelineClip.visualWidth / timelineClip.thumbnails.length
-                            x: timelineClip.visualX + index * tileWidth + 1
+                            readonly property real tileIndex: timelineClip.firstTile + index
+                            objectName: "thumbnail_" + timelineClip.index + "_" + tileIndex
+                            readonly property real tileWidth: timelineClip.tileDuration / root.secondsPerPixel
+                            x: tileIndex * tileWidth + 1
                             y: 1
                             width: Math.max(0, tileWidth - 2)
                             height: parent.height - 2

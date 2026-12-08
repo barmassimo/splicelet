@@ -756,11 +756,12 @@ QVariantList Preview::waveformColumns(int index, double start, double end, int c
     if (index < 0 || size_t(index) >= clips.size()) return {};
     return visuals_.waveform(timeline_->parts(clips[index]), start, end, columns);
 }
-QVariantList Preview::thumbnailColumns(int index, double start, double end, int columns) const {
+QVariantList Preview::thumbnailColumns(int index, double tileDuration, qint64 firstTile, int columns) const {
     if (!timeline_) return {};
     const auto& clips = timeline_->state().forLane(edit::Lane::Video);
     if (index < 0 || size_t(index) >= clips.size()) return {};
-    return visuals_.thumbnails(timeline_->parts(clips[index]), start, end, columns);
+    const auto& clip = clips[index];
+    return visuals_.thumbnails(timeline_->parts(clip), clip.start.seconds(), tileDuration, firstTile, columns);
 }
 QString Preview::clipName(const edit::Clip& clip) const {
     if (!clip.name.empty()) return QString::fromStdString(clip.name);

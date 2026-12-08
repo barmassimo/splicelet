@@ -272,13 +272,14 @@ QVariantList TimelineVisuals::waveform(const std::vector<edit::Part>& parts, dou
     return result;
 }
 
-QVariantList TimelineVisuals::thumbnails(const std::vector<edit::Part>& parts, double start, double end, int columns) const {
+QVariantList TimelineVisuals::thumbnails(const std::vector<edit::Part>& parts, double clipStart, double tileDuration,
+                                        qint64 firstTile, int columns) const {
     columns = std::clamp(columns, 0, 128);
-    if (!columns || !std::isfinite(start) || !std::isfinite(end) || end <= start) return {};
+    if (!columns || firstTile < 0 || !std::isfinite(tileDuration) || tileDuration <= 0) return {};
     QVariantList result;
     result.reserve(columns);
     for (int i = 0; i < columns; ++i) {
-        const double time = start + (end - start) * (i + .5) / columns;
+        const double time = clipStart + tileDuration * (double(firstTile) + i + .5);
         QUrl image;
         for (const auto& part : parts) {
             if (time < part.start.seconds() || time >= part.end.seconds()) continue;

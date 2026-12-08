@@ -17,7 +17,8 @@ public:
               const std::vector<size_t>& visible);
     void close();
     QVariantList waveform(const std::vector<edit::Part>& parts, double start, double end, int columns) const;
-    QVariantList thumbnails(const std::vector<edit::Part>& parts, double start, double end, int columns) const;
+    QVariantList thumbnails(const std::vector<edit::Part>& parts, double clipStart, double tileDuration,
+                            qint64 firstTile, int columns) const;
 Q_SIGNALS:
     void changed();
 private:

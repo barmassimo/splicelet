@@ -106,7 +106,7 @@ public:
     void setWaveformGain(double gain);
     int visualsRevision() const { return visualsRevision_; }
     Q_INVOKABLE QVariantList waveformColumns(int clip, double start, double end, int columns) const;
-    Q_INVOKABLE QVariantList thumbnailColumns(int clip, double start, double end, int columns) const;
+    Q_INVOKABLE QVariantList thumbnailColumns(int clip, double tileDuration, qint64 firstTile, int columns) const;
     bool canSaveProject() const { return timeline_ && !importing_ && !exporting_ && !closed_; }
     bool openingProject() const { return openingProject_; }
     QUrl projectUrl() const { return projectUrl_; }

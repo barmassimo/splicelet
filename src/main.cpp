@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <iostream>
 #include <cmath>
+#include <tuple>
 #include "build_info.h"
 
 namespace {
@@ -304,6 +305,27 @@ void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, c
     const auto thumb = [&] { return findVisual(window->contentItem(), "thumbnail_0_0"); };
     waitFor([&] { return thumb() && thumb()->property("status").toInt() == 1; },
             "Timeline thumbnail was not rendered.");
+    auto* timeline = findVisual(window->contentItem(), "editTimeline");
+    const auto sampleTile = [&] {
+        const auto* tile = findVisual(window->contentItem(), "thumbnail_0_2");
+        require(tile, "Expected a thumbnail in the visible portion of the clip.");
+        return std::tuple(tile->x(), tile->width(), tile->property("source").toUrl());
+    };
+    require(timeline && timeline->width() > 240, "Timeline viewport is missing or too narrow.");
+    timeline->setProperty("followEnabled", true);
+    for (const double zoom : {.4, .7}) {
+        timeline->setProperty("zoomDuration", preview.duration() * zoom);
+        const double scale = timeline->property("secondsPerPixel").toDouble();
+        const double threshold = 48 * (std::floor(timeline->width() / 48) - 1);
+        timeline->setProperty("viewStart", (threshold - .5 - timeline->width()) * scale);
+        const auto [x, width, image] = sampleTile();
+        timeline->setProperty("viewStart", (threshold + .5 - timeline->width()) * scale);
+        const auto [nextX, nextWidth, nextImage] = sampleTile();
+        require(std::abs(x - nextX) < 1e-8 && std::abs(width - nextWidth) < 1e-8 && image == nextImage,
+                "Follow scrolling changed a thumbnail's placement or source within its clip.");
+    }
+    timeline->setProperty("zoomDuration", 0.);
+    timeline->setProperty("followEnabled", false);
     auto* waveform = findVisual(window->contentItem(), "waveform_0");
     require(waveform && waveform->isVisible(), "Timeline waveform canvas is missing.");
     const auto pos = waveform->mapToScene({waveform->width()/2, waveform->height()/2}).toPoint();
