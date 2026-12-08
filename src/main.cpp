@@ -843,7 +843,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     preview.moveSource(2,1);
     const auto first = local(folder+"/first.splicelet");
     const auto copy = local(folder+"/copy.splicelet");
-    const auto legacy = local(folder+"/python.splicelet");
+    const auto legacy = local(folder+"/legacy.splicelet");
     require(preview.dirty() && preview.saveProject(first) && !preview.dirty(),"Initial project save failed.");
     const auto expected = read(first);
     const auto saved = project::read(first.toLocalFile());
@@ -906,7 +906,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
         QTest::qWait(150);
     };
     save(legacy.toLocalFile(),R"({"format":"splicelet","version":4})");
-    verifyRejected(legacy,"Splicelet Python");
+    verifyRejected(legacy,"incompatible format from an earlier version of Splicelet");
     const auto corrupt = local(folder+"/corrupt.splicelet");
     auto invalid = saved;
     invalid.timeline.clips[0].children[0].range.end = SIZE_MAX;

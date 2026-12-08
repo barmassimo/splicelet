@@ -166,7 +166,7 @@ Document read(const QString& path) {
         throw std::runtime_error(("Cannot read project: " + file.errorString()).toStdString());
     const auto root = json.object();
     if (root["format"] == "splicelet")
-        throw std::runtime_error("This project was saved by Splicelet Python. Open it in the Python application.");
+        throw std::runtime_error("This project uses an incompatible format from an earlier version of Splicelet.");
     if (root["format"] != "splicelet-cpp" || root["version"] != 1)
         throw std::runtime_error("This file is not a supported Splicelet project.");
     Document document;

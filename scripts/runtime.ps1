@@ -1,11 +1,6 @@
-param([string]$DependencyPrefix, [string]$ReferenceRoot)
+param([string]$DependencyPrefix)
 $ErrorActionPreference = 'Stop'
 $SpliceletRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-if ($ReferenceRoot) {
-    if ($DependencyPrefix) { throw 'Specify either -DependencyPrefix or -ReferenceRoot.' }
-    $ReferenceRoot = (Resolve-Path -LiteralPath $ReferenceRoot).Path
-    $DependencyPrefix = Join-Path $ReferenceRoot '.envs\video-tech\Library'
-}
 if (-not $DependencyPrefix) {
     $sdk = Join-Path $SpliceletRoot 'artifacts\conda\splicelet-cpp'
     $lock = Join-Path $PSScriptRoot 'sdk-win-64.lock'

@@ -41,10 +41,10 @@ without audio contributes silence.
 | Save project | **File > Save project** or **Ctrl+S** |
 | Save under a new name | **File > Save project as…** or **Ctrl+Shift+S** |
 
-The first save asks for a filename. C++ project files use the `.splicelet`
-extension and a native format. Opening a Python project shows a message directing
-you to the Python application. You can also pass a C++ project path to the
-launcher in place of a media path.
+The first save asks for a filename. Project files use the `.splicelet`
+extension. Opening a project saved in an incompatible format from an earlier
+version of Splicelet shows an error. You can also pass a compatible project path
+to the launcher in place of a media path.
 
 Projects reference local media by absolute path. Keep the sources at those
 locations. If a source is missing or has changed, opening reports the problem

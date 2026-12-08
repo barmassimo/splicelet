@@ -29,7 +29,7 @@ void check(int result, const char* operation) {
     throw std::runtime_error(std::string(operation) + ": " + message);
 }
 int64_t roundEven(long double value) {
-    // Python round() uses ties-to-even, including for negative sample positions.
+    // Round ties to the even integer, including for negative sample positions.
     if (!std::isfinite(value) || value < static_cast<long double>(INT64_MIN) + 1 ||
         value > static_cast<long double>(INT64_MAX) - 1)
         throw std::runtime_error("Sample position exceeds the supported range.");

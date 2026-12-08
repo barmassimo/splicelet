@@ -1,5 +1,5 @@
-param([string]$ReferenceRoot, [string]$DependencyPrefix)
-. (Join-Path $PSScriptRoot 'runtime.ps1') -DependencyPrefix $DependencyPrefix -ReferenceRoot $ReferenceRoot
+param([string]$DependencyPrefix)
+. (Join-Path $PSScriptRoot 'runtime.ps1') -DependencyPrefix $DependencyPrefix
 . (Join-Path $PSScriptRoot 'visual-studio.ps1')
 $SpliceletBuild = Join-Path $SpliceletRoot 'artifacts\build'
 $cache = Join-Path $SpliceletBuild 'CMakeCache.txt'
