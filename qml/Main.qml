@@ -120,13 +120,56 @@ ApplicationWindow {
     }
     component SideTab: TabButton {
         id: tab
+        property bool showsSliders: false
         implicitHeight: 30
-        contentItem: Label {
-            text: tab.text
-            color: tab.checked ? theme.text : theme.muted
-            font.bold: tab.checked
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+        contentItem: Item {
+            Row {
+                anchors.centerIn: parent
+                spacing: 6
+                Canvas {
+                    id: panelIcon
+                    width: 18; height: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    readonly property color ink: tab.checked ? theme.accent : theme.muted
+                    onInkChanged: requestPaint()
+                    onPaint: {
+                        const context = getContext("2d")
+                        context.reset()
+                        context.strokeStyle = ink
+                        context.lineWidth = 1.4
+                        context.lineCap = "round"
+                        context.lineJoin = "round"
+                        if (tab.showsSliders) {
+                            for (let i = 0; i < 3; ++i) {
+                                const x = 3 + i * 6
+                                const y = i === 1 ? 12 : 6
+                                context.beginPath()
+                                context.moveTo(x, 1); context.lineTo(x, y - 2.5)
+                                context.moveTo(x, y + 2.5); context.lineTo(x, 17)
+                                context.stroke()
+                                context.beginPath()
+                                context.arc(x, y, 2, 0, Math.PI * 2)
+                                context.stroke()
+                            }
+                        } else {
+                            context.strokeRect(1, 2, 16, 14)
+                            context.beginPath()
+                            context.moveTo(1, 12); context.lineTo(5, 8)
+                            context.lineTo(10, 13); context.lineTo(13, 10); context.lineTo(17, 14)
+                            context.stroke()
+                            context.beginPath()
+                            context.arc(12, 6, 1.5, 0, Math.PI * 2)
+                            context.stroke()
+                        }
+                    }
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: tab.text
+                    color: panelIcon.ink
+                    font.bold: tab.checked
+                }
+            }
         }
         background: Rectangle {
             radius: 5
@@ -156,7 +199,7 @@ ApplicationWindow {
         if (preview.exporting || preview.openingProject)
             return
         preview.importUrls(urls)
-        sideTabs.currentIndex = 1
+        sideTabs.setCurrentIndex(0)
     }
     function requestProjectAction(action, closing) {
         if (preview.dirty || (closing && preview.exporting)) {
@@ -638,21 +681,22 @@ ApplicationWindow {
                     TabBar {
                         id: sideTabs
                         objectName: "sidePanelTabs"
+                        currentIndex: 1
                         Layout.fillWidth: true
-                        SideTab { text: "Properties" }
                         SideTab { objectName: "sourcesTab"; text: "Sources" }
+                        SideTab { objectName: "propertiesTab"; text: "Properties"; showsSliders: true }
                     }
                     StackLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         currentIndex: sideTabs.currentIndex
-                        ClipProperties { id: properties; preview: root.preview; theme: root.uiTheme }
                         Sources {
                             preview: root.preview
                             theme: root.uiTheme
                             dragLayer: root.contentItem
                             onImportRequested: root.choose()
                         }
+                        ClipProperties { id: properties; preview: root.preview; theme: root.uiTheme }
                     }
                 }
             }
@@ -886,7 +930,7 @@ ApplicationWindow {
         objectName: "videoPreview"
         parent: root.fullScreen ? fullscreenPane : previewPane
         anchors.fill: parent
-        color: root.fullScreen ? "black" : "#101318"
+        color: theme.well
         radius: root.fullScreen ? 0 : 10
         Item {
             anchors.fill: parent
@@ -898,8 +942,9 @@ ApplicationWindow {
                 source: "image://frames/" + preview.frameRevision
                 cache: false
                 smooth: true
+                visible: preview.loaded
             }
-            Label { anchors.centerIn: parent; visible: !preview.loaded; text: "Import a source to preview"; color: "#9ca5b4"; font.pixelSize: 19 }
+            Label { anchors.centerIn: parent; visible: !preview.loaded; text: "Import a source to preview"; color: theme.muted; font.pixelSize: 19 }
         }
         TapHandler {
             enabled: root.fileDialogsClosed

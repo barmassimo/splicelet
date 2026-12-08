@@ -206,7 +206,7 @@ to QML are throttled to about 10 Hz.
 
 ## GUI and build identity
 
-The QML window contains the Properties and Sources tabs, fitted preview, transport, menus and
+The QML window contains the Sources and Properties tabs, fitted preview, transport, menus and
 clip lanes. Clip clicks select without seeking; the ruler navigates and
 gap controls close gaps. The timeline viewport maps project seconds into pixels
 for the ruler, clip geometry and pointer gestures. Zoom, panning and Follow

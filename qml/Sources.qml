@@ -123,8 +123,23 @@ ColumnLayout {
                     ToolTip.text: "Remove source"
                     ToolTip.visible: hovered
                     onClicked: panel.preview.removeSource(row.sourceIndex)
-                    contentItem: Item {
-                        TrashIcon { anchors.centerIn: parent; color: enabled ? panel.theme.error : panel.theme.disabledText }
+                    contentItem: Canvas {
+                        readonly property color ink: enabled ? panel.theme.text : panel.theme.disabledText
+                        onInkChanged: requestPaint()
+                        onPaint: {
+                            const context = getContext("2d")
+                            context.reset()
+                            context.translate(width / 2 - 8, height / 2 - 8)
+                            context.strokeStyle = ink
+                            context.lineWidth = 1.3
+                            context.beginPath()
+                            context.moveTo(2, 4); context.lineTo(14, 4)
+                            context.moveTo(6, 4); context.lineTo(6, 2); context.lineTo(10, 2); context.lineTo(10, 4)
+                            context.moveTo(4, 4); context.lineTo(5, 14); context.lineTo(11, 14); context.lineTo(12, 4)
+                            context.moveTo(7, 7); context.lineTo(7, 11)
+                            context.moveTo(9, 7); context.lineTo(9, 11)
+                            context.stroke()
+                        }
                     }
                 }
                 Button {

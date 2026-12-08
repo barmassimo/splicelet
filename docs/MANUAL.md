@@ -1,10 +1,10 @@
 # Splicelet user manual
 
 The editor keeps **File**, **Edit**, **View** and **Help** visible above the
-workspace. The left panel switches between **Properties** and **Sources**.
-The preview is on the right, with the timeline, playback controls and status
-below it. When space is tight, the editing and listening controls wrap below
-the transport.
+workspace. The left panel shows the **Sources** tab to the left of **Properties**.
+The preview has a light background and sits on the right, with the timeline,
+playback controls and status below it. When space is tight, the editing and
+listening controls wrap below the transport.
 
 ## Import and place sources
 
@@ -23,7 +23,7 @@ than once. Placement adds a clip to both lanes in one Undo step, including in
 Unlinked mode, and requires free space or a valid partial overlap on both lanes.
 
 Drag a row onto another row to reorder the library independently of the
-timeline. Use the row's remove button to remove an unused source from the
+timeline. Use the row's trash button to remove an unused source from the
 project. Any clip or retained trim range on either lane blocks removal.
 Undo restores the source to the library. If the file is missing or changed,
 Undo reports the problem and keeps the entry available to retry.

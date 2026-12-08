@@ -188,10 +188,13 @@ void playbackControlsSmoke(Preview& preview, QQuickWindow* window, const QString
     waitFor([&] { return about && about->property("visible").toBool(); }, "Help did not open the About dialog.");
     QTest::keyClick(window, Qt::Key_Escape);
     waitFor([&] { return !about->property("visible").toBool(); }, "Esc did not close About.");
-    auto* tabs = item("sidePanelTabs");
-    tabs->setProperty("currentIndex",1);
+    auto* sourcesTab = item("sourcesTab");
+    auto* propertiesTab = item("propertiesTab");
+    require(center(sourcesTab).x() < center(propertiesTab).x(), "Sources should be to the left of Properties.");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(sourcesTab));
     waitFor([&] { return item("sourcesImportButton")->isVisible(); }, "Import is missing from Sources.");
-    tabs->setProperty("currentIndex",0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(propertiesTab));
+    waitFor([&] { return item("clipProperties")->isVisible(); }, "The Properties tab did not open.");
     auto* timeField = item("timeField");
     require(item("editTimeline")->mapToScene({0,0}).y() < timeField->mapToScene({0,0}).y(),
             "The transport should sit below the timeline.");
