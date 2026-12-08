@@ -38,6 +38,7 @@ class Preview final : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool importing READ importing NOTIFY changed)
     Q_PROPERTY(bool playing READ playing NOTIFY changed)
+    Q_PROPERTY(bool loopEnabled READ loopEnabled NOTIFY loopChanged)
     Q_PROPERTY(bool hasVideo READ hasVideo NOTIFY changed)
     Q_PROPERTY(bool hasAudio READ hasAudio NOTIFY changed)
     Q_PROPERTY(double duration READ duration NOTIFY editChanged)
@@ -91,6 +92,7 @@ public:
     bool busy() const { return importing_ || buffering_; }
     bool importing() const { return importing_; }
     bool playing() const { return playing_; }
+    bool loopEnabled() const { return loopRange_.has_value(); }
     bool hasVideo() const;
     bool hasAudio() const;
     double duration() const { return timeline_ ? timeline_->state().extent.seconds() : 0.; }
@@ -154,6 +156,7 @@ public:
     Q_INVOKABLE void moveSource(int source, int target);
     Q_INVOKABLE void removeSource(int source);
     Q_INVOKABLE void toggle();
+    Q_INVOKABLE void toggleLoop();
     Q_INVOKABLE void seek(double position);
     Q_INVOKABLE bool seekText(const QString& text);
     Q_INVOKABLE void jump(double seconds);
@@ -193,6 +196,7 @@ Q_SIGNALS:
     void sourcesChanged();
     void waveformGainChanged();
     void listeningChanged();
+    void loopChanged();
     void meterChanged();
     void visualsChanged();
     void timelineViewReset();
@@ -211,11 +215,14 @@ private:
     void placeSource(int source, std::optional<double> position, edit::Lane lane);
     void applyHistory(bool redo);
     struct Request { uint64_t generation; std::shared_ptr<const media::Index> source; double position;
-        std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources; };
+        std::shared_ptr<const std::vector<edit::Part>> parts; double duration; montage::Sources sources;
+        double audioEnd; };
     QVariantList clipItems(edit::Lane) const;
     QString clipName(const edit::Clip& clip) const;
     QVariantList gapItems(edit::Lane) const;
     void edited(bool success);
+    void selectionChanged(int previousLane);
+    bool updateLoopSelection(bool enabled);
     void setStatus(QString message, bool error = false);
     void updateFrameIndex(const std::vector<edit::Part>& parts);
     void runImport(std::stop_token stop);
@@ -249,6 +256,8 @@ private:
     std::vector<edit::Part> indexedParts_;
     std::shared_ptr<const std::vector<edit::Part>> playbackVideoParts_, playbackAudioParts_;
     double playbackDuration_ = 0.;
+    std::optional<std::pair<double, double>> loopRange_;
+    std::optional<double> playbackLoopEnd_;
     std::vector<double> frameTimes_;
     struct FrameGap { double start, end; qint64 count; };
     std::vector<FrameGap> frameGaps_;

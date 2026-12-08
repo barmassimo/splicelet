@@ -169,6 +169,12 @@ covering a VFR hold. Offline probe decoding does not enable this recovery.
 Seeking may require decoding forward from an earlier keyframe before the
 requested picture is available.
 
+Loop is a transport mode. It uses the selection window and seeks to its start
+after playing the entire window, including gaps. The playback audio job
+supplies the window end to the existing mixer so queued samples stop at the
+boundary. The video compositor keeps the project extent, and loop seeks use
+the usual cancellation and queue handling.
+
 The sink prefers float PCM, with device-bound int16 conversion as a fallback.
 Mute and attenuation through 100% use the sink. Higher listening gain scales
 and clips only the PCM written to the device. Partial writes preserve any

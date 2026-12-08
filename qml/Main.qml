@@ -70,6 +70,7 @@ ApplicationWindow {
                 target: transport
                 function onSymbolChanged() { icon.requestPaint() }
                 function onEnabledChanged() { icon.requestPaint() }
+                function onHighlightedChanged() { icon.requestPaint() }
             }
             onPaint: {
                 const context = getContext("2d")
@@ -105,6 +106,13 @@ ApplicationWindow {
                     context.moveTo(16.5,13.5); context.arc(14,13.5,2.5,0,Math.PI*2); context.stroke()
                     context.beginPath(); context.moveTo(5.5,11.5); context.lineTo(14,1.5)
                     context.moveTo(12.5,11.5); context.lineTo(4,1.5); context.stroke()
+                } else if (transport.symbol === "loop") {
+                    context.beginPath()
+                    context.moveTo(2,8); context.lineTo(2,5); context.lineTo(15,5)
+                    context.moveTo(12,2); context.lineTo(15,5); context.lineTo(12,8)
+                    context.moveTo(16,10); context.lineTo(16,13); context.lineTo(3,13)
+                    context.moveTo(6,10); context.lineTo(3,13); context.lineTo(6,16)
+                    context.stroke()
                 } else if (transport.symbol === "pause") {
                     context.fillRect(4,3,3,12); context.fillRect(11,3,3,12)
                 } else {
@@ -423,6 +431,7 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
+    Shortcut { sequence: "L"; autoRepeat: false; enabled: root.transportKeysEnabled && loopButton.enabled; onActivated: preview.toggleLoop() }
     Shortcut { sequence: "S"; autoRepeat: false; enabled: root.transportKeysEnabled && splitAction.enabled; onActivated: splitAction.trigger() }
     Shortcut { sequence: "D"; autoRepeat: false; enabled: root.transportKeysEnabled && duplicateAction.enabled; onActivated: duplicateAction.trigger() }
     Shortcut { sequence: "Left"; enabled: root.transportKeysEnabled; onActivated: preview.jump(-5) }
@@ -802,6 +811,7 @@ ApplicationWindow {
                     ToolTip.visible: hovered
                 }
                 TransportButton {
+                    objectName: "playButton"
                     symbol: preview.playing ? "pause" : "play"
                     highlighted: true
                     Layout.preferredWidth: 48
@@ -809,6 +819,21 @@ ApplicationWindow {
                     onClicked: preview.toggle()
                     Accessible.name: preview.playing ? "Pause" : "Play"
                     ToolTip.text: Accessible.name + " · Space"
+                    ToolTip.visible: hovered
+                }
+                TransportButton {
+                    id: loopButton
+                    objectName: "loopButton"
+                    symbol: "loop"
+                    implicitWidth: 32
+                    padding: 6
+                    checkable: true
+                    checked: preview.loopEnabled
+                    highlighted: checked
+                    enabled: preview.selectionCount > 0 && !preview.importing
+                    onClicked: preview.toggleLoop()
+                    Accessible.name: "Loop selection"
+                    ToolTip.text: "Loop selection · L"
                     ToolTip.visible: hovered
                 }
                 TransportButton {
@@ -1064,7 +1089,8 @@ ApplicationWindow {
                             ["Ctrl+Shift+S", "Save project as"], ["Ctrl+I", "Import sources"], ["Ctrl+E", "Export video"]
                         ] },
                         { title: "Playback and navigation", entries: [
-                            ["Space", "Play or pause"], ["Left / Right", "Seek backward or forward five seconds"],
+                            ["Space", "Play or pause"], ["L", "Toggle looping the selected clips"],
+                            ["Left / Right", "Seek backward or forward five seconds"],
                             ["Ctrl+Left / Ctrl+Right", "Previous or next boundary on the active lane"],
                             ["< / >", "Previous or next frame"], ["Home / End", "Go to project start or end"],
                             ["Enter in time field", "Seek to the entered time"],

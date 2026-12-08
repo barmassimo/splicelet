@@ -415,6 +415,7 @@ void Preview::loadProject(const ImportJob& job, const media::Cancel& stale) {
             indexes=std::move(indexes),identities=std::move(identities)]() mutable {
             if (id != importGeneration_ || closed_) return;
             timeline_ = std::move(timeline);
+            updateLoopSelection(false);
             indexedDuration_ = -1.;
             sources_ = std::move(indexes);
             sourceIdentities_ = std::move(identities);
@@ -531,7 +532,7 @@ void Preview::runDecoder(bool audio, std::stop_token stop) {
                     if (stale()) return false;
                     audioSamples_ += samples.size(); audio_.push_back(std::move(samples)); return true;
                 };
-                montage::compositeAudio(job.sources,*job.parts,job.duration,job.position,job.duration,stale,publish,true);
+                montage::compositeAudio(job.sources,*job.parts,job.duration,job.position,job.audioEnd,stale,publish,true);
             } else {
                 auto publish = [&](media::Frame&& frame) {
                     std::unique_lock lock(mutex_);
@@ -582,10 +583,16 @@ void Preview::request(double position, bool playing, RequestKind kind) {
     if (kind != RequestKind::BoundaryNavigation) backwardBoundaryTimer_.invalidate();
     const auto extent = duration();
     position_ = std::clamp(position,0.,extent);
+    std::optional<double> loopEnd;
+    if (playing && loopRange_) {
+        const auto [start, end] = *loopRange_;
+        if (position_ < start || position_ >= end) position_ = start;
+        loopEnd = end;
+    }
     auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
     auto audioParts = sink_ && !lanesLinked()
         ? std::make_shared<const std::vector<edit::Part>>(timeline_->parts(edit::Lane::Audio)) : parts;
-    const bool keepClock = kind == RequestKind::Edit && playing && hasClips() && started_ &&
+    const bool keepClock = kind == RequestKind::Edit && !loopEnd && !playbackLoopEnd_ && playing && hasClips() && started_ &&
         position_ < extent && position_ == previewClock_.load();
     if (keepClock && extent == playbackDuration_ && playbackVideoParts_ && playbackAudioParts_) {
         // Keep the existing decoder jobs if the edit only affects completed
@@ -629,14 +636,16 @@ void Preview::request(double position, bool playing, RequestKind kind) {
     seekTimer_.start();
     if (keepClock) setStatus("Playing");
     else setStatus(playing_ && !liveSeek_ ? "Buffering..." : "Seeking...");
-    const bool renderAudio = prepared_ && sink_ && audioPosition < extent;
+    playbackLoopEnd_ = loopEnd;
+    const double audioEnd = loopEnd.value_or(extent);
+    const bool renderAudio = prepared_ && sink_ && audioPosition < audioEnd;
     updateFrameIndex(*parts);
     playbackVideoParts_ = parts;
     playbackAudioParts_ = audioParts;
     playbackDuration_ = extent;
     { std::lock_guard lock(mutex_);
       frames_.clear(); audio_.clear(); audioSamples_ = 0; videoError_.clear(); audioError_.clear();
-      Request job{gen,source_,position_,std::move(parts),extent,sources_};
+      Request job{gen,source_,position_,std::move(parts),extent,sources_,audioEnd};
       fittedFrames_ = sources_.size() > 1 || montage::composed(*job.parts,edit::Lane::Video);
       videoEof_ = !prepared_; audioEof_ = !renderAudio;
       videoJob_ = prepared_ ? std::optional<Request>(job) : std::nullopt;
@@ -656,6 +665,8 @@ void Preview::toggle() {
     if (!source_ || importing_ || !hasClips()) return;
     if (playing_) {
         request(position_,false);
+    } else if (loopEnabled()) {
+        request(position_,true);
     } else if (position_ >= duration() - 1e-6) {
         request(0.,true);
     } else if (!prepared_) {
@@ -666,6 +677,19 @@ void Preview::toggle() {
         tick();
         if (buffering_) Q_EMIT changed();
     }
+}
+bool Preview::updateLoopSelection(bool enabled) {
+    const auto range = enabled ? timeline_->selectionWindow() : std::nullopt;
+    if (range == loopRange_) return false;
+    const bool wasEnabled = loopEnabled();
+    loopRange_ = range;
+    if (wasEnabled != loopEnabled()) Q_EMIT loopChanged();
+    return true;
+}
+void Preview::toggleLoop() {
+    if (importing_ || !selectionCount()) return;
+    if (updateLoopSelection(!loopEnabled()) && playing_)
+        request(position_,true,RequestKind::Navigation);
 }
 void Preview::seek(double position) {
     if (!source_ || importing_ || !std::isfinite(position)) return;
@@ -775,6 +799,7 @@ QVariantList Preview::gapItems(edit::Lane lane) const {
 }
 void Preview::edited(bool success) {
     if(!success){setStatus("No change: choose a valid clip, split position or gap.",true);Q_EMIT changed();return;}
+    if (loopEnabled()) updateLoopSelection(true);
     request(position_,playing_,RequestKind::Edit);Q_EMIT editChanged();
 }
 void Preview::split() {
@@ -858,8 +883,7 @@ void Preview::selectClip(int index,bool toggle,bool extend,int lane) {
     if (timeline_ && !importing_ && index >= 0) {
         const auto previousLane = activeLane();
         timeline_->select(size_t(index),toggle,extend,track(lane));
-        if (activeLane() != previousLane) backwardBoundaryTimer_.invalidate();
-        Q_EMIT editChanged();
+        selectionChanged(previousLane);
     }
 }
 void Preview::selectClips(const QVariantList& ids, int lane) {
@@ -868,7 +892,12 @@ void Preview::selectClips(const QVariantList& ids, int lane) {
     for (const auto& id : ids) selected.insert(id.toULongLong());
     const auto previousLane = activeLane();
     timeline_->selectClips(selected, track(lane));
+    selectionChanged(previousLane);
+}
+void Preview::selectionChanged(int previousLane) {
     if (activeLane() != previousLane) backwardBoundaryTimer_.invalidate();
+    if (loopEnabled() && updateLoopSelection(true) && playing_)
+        request(position_,true,RequestKind::Navigation);
     Q_EMIT editChanged();
 }
 QVariantMap Preview::trimTarget(int index, bool left, double position, int lane) const {
@@ -1205,6 +1234,19 @@ void Preview::tick() {
             Q_EMIT meterChanged();
         }
         const double clock = std::min(duration(),base_ + elapsed);
+        if (playbackLoopEnd_) {
+            double interval = *playbackLoopEnd_ - base_;
+            if (deviceClock) {
+                constexpr double rate = 48000.;
+                interval = (std::nearbyint(*playbackLoopEnd_ * rate) - std::nearbyint(base_ * rate)) / rate;
+                // Allow the same device tail tolerance as the project end, scaled for short loops.
+                interval -= std::min(.002, interval / 2);
+            }
+            if (elapsed >= interval) {
+                request(*playbackLoopEnd_,true,RequestKind::Navigation);
+                return;
+            }
+        }
         previewClock_.store(clock);
         lock.lock();
         std::optional<media::Frame> latest;
@@ -1216,7 +1258,7 @@ void Preview::tick() {
         position_ = clock;
         // Match the reference transport tolerance; resampled tails need not land
         // on the same microsecond as the device's processed-sample clock.
-        if (clock >= duration() - .002) {
+        if (!playbackLoopEnd_ && clock >= duration() - .002) {
             stopSink(); playing_ = buffering_ = prepared_ = false; setStatus("End of source");
         }
         Q_EMIT changed();

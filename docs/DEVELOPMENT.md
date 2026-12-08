@@ -156,8 +156,10 @@ $playbackOutput = Join-Path $SpliceletRoot ('artifacts/playback-controls-' + (Ge
 It checks the frame counter, typed frame-step symbols, volume save/reopen,
 mute recall, full screen and restored window state, playback shortcuts in full
 screen, and shortcut dialog focus. A fixture longer than three seconds also
-exercises a split and an overlapping move during playback and plays across
-both types of edit point. A fixture longer than six seconds checks prepared
+checks the Loop button and L shortcut, wrapping at the project end, playing
+through a gap and updating the selection during playback. It exercises a
+split and an overlapping move during playback and plays across both types
+of edit point. A fixture longer than six seconds checks prepared
 Play and seeks during playback using the arrow keys, a ruler click and a clip
 double-click. It reports startup and the time until the clock advances after
 each seek. Omit `--muted` to

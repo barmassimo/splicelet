@@ -63,6 +63,7 @@ last saved timeline and source library. Export produces a rendered MP4.
 | Action | Control |
 |---|---|
 | Play/pause | Space or the play/pause button |
+| Loop selected clips | L or the Loop button to the right of Play |
 | Previous/next frame; pause | `<` / `>` or transport arrow buttons |
 | Seek five seconds backward/forward | Left / Right |
 | Previous/next boundary on the active lane | Ctrl+Left / Ctrl+Right |
@@ -74,6 +75,12 @@ last saved timeline and source library. Export produces a rendered MP4.
 | Preview full screen | **F11**, **View > Full screen**, or double-click preview. **Esc** exits. |
 | Shortcut reference | **Help > Shortcuts…** |
 | Build version | **Help > About…** |
+
+Loop repeats the timeline from the earliest selected start to the latest
+selected end, including any gaps between selected clips. If the playhead is
+outside that range when you press Play, playback starts at the beginning of
+the loop. Changing the selection updates the range. Clearing the selection
+or opening a project turns Loop off.
 
 Paused video seeks choose the source frame covering the requested time. Audio-only
 frame steps follow decoded block anchors. The transport shows the displayed

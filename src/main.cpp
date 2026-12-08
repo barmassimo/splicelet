@@ -199,17 +199,77 @@ void playbackControlsSmoke(Preview& preview, QQuickWindow* window, const QString
     auto* timeField = item("timeField");
     require(item("editTimeline")->mapToScene({0,0}).y() < timeField->mapToScene({0,0}).y(),
             "The transport should sit below the timeline.");
+    auto* loop = item("loopButton");
+    auto* play = item("playButton");
+    preview.selectClips({}, 0);
+    require(!loop->isEnabled() && center(loop).x() > center(play).x() && center(loop).y() == center(play).y(),
+            "The Loop button must sit to the right of Play and require a selection.");
     preview.selectClip(0);
     waitFor([&] { return center(volume).y() > center(timeField).y() + 8; },
             "The controls should wrap when both groups do not fit.");
     require(window->grabWindow().save(folder + "/playback-controls.png"), "Could not capture the playback controls.");
-    window->resize(1092,723);
+    window->resize(1120,723);
     waitFor([&] { return std::abs(center(volume).y() - center(timeField).y()) <= 1 &&
                          meter->mapToScene({meter->width(),0}).x() <= window->width(); },
             "The controls should share a row when both groups fit.");
     require(window->grabWindow().save(folder + "/playback-controls-wide.png"), "Could not capture the wide controls.");
 
     if (preview.duration() > 3.) preview.toggleMute();
+    if (preview.duration() > 3.) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(loop));
+        require(preview.loopEnabled() && loop->property("checked").toBool() && !preview.playing() && !preview.dirty(),
+                "The Loop button should arm looping without playing or editing the project.");
+        require(window->grabWindow().save(folder + "/loop-controls.png"), "Could not capture the active Loop button.");
+        preview.seek(preview.duration() - .2);
+        waitFor([&] { return !preview.busy(); }, "Could not prepare playback near the project end.");
+        preview.toggle();
+        waitFor([&] { return preview.playing() && preview.position() < .15; },
+                "Looping a selection at the project end did not restart playback.");
+        QTest::keyClick(window, Qt::Key_L);
+        require(!preview.loopEnabled() && !loop->property("checked").toBool() && preview.playing(),
+                "L should turn Loop off while playback continues.");
+        preview.toggle();
+
+        for (const double cut : {.55, 1.1, 1.65}) {
+            preview.seek(cut);
+            waitFor([&] { return !preview.busy(); }, "Could not seek to a Loop test cut.");
+            preview.split();
+        }
+        require(preview.clips().size() == 4, "Could not split the Loop test selection.");
+        preview.selectClip(1);
+        preview.deleteSelected();
+        const auto clips = preview.clips();
+        require(clips.size() == 3 && preview.gaps().size() == 1, "Could not create the gap between selected clips.");
+        const double firstEnd = clips[0].toMap().value("end").toDouble();
+        const double secondStart = clips[1].toMap().value("start").toDouble();
+        const double secondEnd = clips[1].toMap().value("end").toDouble();
+        preview.selectClip(0);
+        preview.selectClip(1, true);
+        QTest::keyClick(window, Qt::Key_L);
+        require(preview.loopEnabled() && !preview.playing(), "L should arm Loop for multiple clips.");
+        preview.seek(secondEnd + .2);
+        waitFor([&] { return !preview.busy(); }, "Could not prepare playback of separated clips.");
+        preview.toggle();
+        require(preview.playing() && preview.position() < firstEnd,
+                "Play from outside the Loop should start at the first selected clip.");
+        waitFor([&] { return preview.position() > firstEnd + .1 && preview.position() < secondStart; },
+                "Loop skipped the gap between selected clips.");
+        waitFor([&] { return preview.position() > secondStart && preview.position() < secondEnd; },
+                "Loop did not play the second selected clip.");
+        waitFor([&] {
+            require(preview.position() < secondEnd, "Loop advanced past the selected end.");
+            return preview.playing() && preview.position() < firstEnd / 2;
+        }, "Loop did not return to the first selected clip.");
+        preview.selectClip(1);
+        require(preview.playing() && preview.loopEnabled() && preview.position() >= secondStart,
+                "Loop did not follow the updated selection.");
+        preview.selectClips({}, 0);
+        require(!preview.loopEnabled() && preview.playing() && !loop->isEnabled(),
+                "Clearing the selection should turn Loop off and keep playing.");
+        preview.toggle();
+        for (int i = 0; i < 4; ++i) preview.undo();
+        waitFor([&] { return !preview.busy() && preview.clips().size() == 1; }, "Could not restore the Loop fixture.");
+    }
     if (preview.duration() > 6.) {
         preview.seek(0.);
         waitFor([&] { return !preview.busy(); }, "Could not prepare the start of playback.");
