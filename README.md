@@ -6,6 +6,8 @@ move clips, and overlap two clips for an automatic audio
 and video crossfade. Join clips and apply fades over the whole result. Export
 MP4 from linked or independently edited audio and video lanes.
 
+![Splicelet editor showing the Sources panel, video preview, and timeline](docs/splicelet-screenshot.png)
+
 ## Build and launch
 
 Requires Visual Studio Community 2026 with x64 C++ and CMake tools. The one-time
