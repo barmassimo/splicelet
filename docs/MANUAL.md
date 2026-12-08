@@ -138,9 +138,11 @@ background and cached under `artifacts/visuals`.
 
 Audio and video start linked, so timeline edits affect both lanes. Click either
 lane's clip to select without moving the playhead; Ctrl+click toggles clips and Shift+click selects a range.
-Ctrl+Shift+click adds a range. Drag down from the ruler to select all clips
-touched by the rectangle, across both lanes when unlinked. Hold **Ctrl** to
-toggle the touched clips against the selection at the start of the drag.
+Ctrl+Shift+click adds a range. To select clips with a rectangle, drag from a
+gap or from the space between or below the lanes. You can also drag down
+from the ruler. The rectangle selects the clips it touches, including clips
+on both lanes when unlinked. Hold **Ctrl** when starting the drag to toggle
+the touched clips against the original selection.
 **Selected length** shows the occupied time of the selection. It excludes gaps
 and counts overlaps and linked pairs once.
 

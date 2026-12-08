@@ -34,6 +34,7 @@ Item {
     readonly property int minorTickCount: preview.hasClips
         ? Math.max(0, Math.floor(Math.min(totalDuration, viewStart + visibleDuration) / minorStep + 1e-8) - firstMinorTick + 1) : 0
     property var edgeDrag: null
+    property Item timelinePress: null
     property real edgeDragX: 0
     property int edgeDragModifiers: 0
     property int trimIndex: -1
@@ -62,7 +63,7 @@ Item {
     function clampView(start) { return Math.max(0, Math.min(totalDuration - visibleDuration, start)) }
     function centerPlayhead() { viewStart = zoomed ? playheadPosition - visibleDuration / 2 : 0 }
     function zoom(factor, x) {
-        if (!preview.hasClips || gestureActive || ruler.pressed)
+        if (!preview.hasClips || gestureActive || timelinePress)
             return
         const anchor = timeAt(x)
         zoomDuration = Math.min(totalDuration, Math.max(.1, visibleDuration / factor))
@@ -74,7 +75,7 @@ Item {
             viewStart = clampView(anchor - x * secondsPerPixel)
     }
     function fitSelection() {
-        if (gestureActive || ruler.pressed)
+        if (gestureActive || timelinePress)
             return
         const range = preview.selectionRange
         zoomDuration = preview.selectionCount ? Math.max(.1, (range.end - range.start) * 1.12) : 0
@@ -93,7 +94,7 @@ Item {
         const pixels = wheel.pixelDelta.x || wheel.pixelDelta.y
         const angles = wheel.angleDelta.x || wheel.angleDelta.y
         if (horizontal !== Boolean(wheel.pixelDelta.x || wheel.angleDelta.x) || !preview.hasClips
-                || gestureActive || ruler.pressed || (!pixels && !angles)) {
+                || gestureActive || timelinePress || (!pixels && !angles)) {
             wheel.accepted = false
             return
         }
@@ -312,13 +313,11 @@ Item {
             target = snappedTrimPosition(target, secondsPerPixel, false)
         preview.seek(target)
     }
-    MouseArea {
-        id: ruler
-        objectName: "timelineRuler"
-        width: parent.width; height: 36
-        enabled: root.preview.hasClips && !root.preview.importing
-        cursorShape: Qt.PointingHandCursor
+    component TimelinePointerArea: MouseArea {
+        id: pointer
         preventStealing: true
+        property real rulerHeight: 0
+        property bool startedOnRuler: false
         property point origin
         property real startTime
         property real endTime
@@ -334,15 +333,20 @@ Item {
                 root.seekAt(x, modifiers)
                 return
             }
-            endTime = root.timeAt(Math.max(0, Math.min(width, x)))
+            endTime = root.timeAt(Math.max(0, Math.min(root.width, x)))
+            const left = Math.min(startTime, endTime)
+            const right = Math.max(startTime, endTime)
+            const top = Math.min(origin.y, endY)
+            const bottom = Math.max(origin.y, endY)
             const hits = new Set()
             for (let lane = 0; lane < 2; ++lane) {
-                if ((lane === 0 && !root.preview.hasVideo && root.preview.lanesLinked)
-                        || (lane === 1 && !root.preview.hasAudio)
-                        || endY <= (lane === 0 ? root.videoLaneY : root.audioLaneY))
+                const laneY = lane === 0 ? root.videoLaneY : root.audioLaneY
+                const laneHeight = lane === 0 ? root.videoLaneHeight : root.audioLaneHeight
+                if ((lane === 0 ? !root.showVideoLane : !root.preview.hasAudio)
+                        || top >= bottom || bottom <= laneY || top >= laneY + laneHeight)
                     continue
                 for (const clip of root.clipsFor(lane)) {
-                    if (clip.start < Math.max(startTime, endTime) && clip.end > Math.min(startTime, endTime))
+                    if (left < right && clip.start < right && clip.end > left)
                         hits.add(clip.id)
                 }
             }
@@ -355,13 +359,17 @@ Item {
             root.preview.selectClips(Array.from(hits), initialLane)
         }
         onPressed: function(mouse) {
-            root.followEnabled = false
-            // Return from the time field or Properties to the timeline shortcuts.
-            root.editingRequested()
-            origin = Qt.point(mouse.x, mouse.y)
-            startTime = root.timeAt(mouse.x)
+            root.timelinePress = pointer
+            origin = mapToItem(root, mouse.x, mouse.y)
+            startedOnRuler = origin.y < rulerHeight
+            if (startedOnRuler) {
+                root.followEnabled = false
+                // Return from the time field or Properties to the timeline shortcuts.
+                root.editingRequested()
+            }
+            startTime = root.timeAt(origin.x)
             endTime = startTime
-            endY = mouse.y
+            endY = origin.y
             gesture = ""
             selecting = false
             toggle = Boolean(mouse.modifiers & Qt.ControlModifier)
@@ -370,42 +378,62 @@ Item {
             selectionBaseline = clips.filter(clip => clip.selected).map(clip => clip.id)
         }
         onPositionChanged: function(mouse) {
-            if (!pressed)
+            if (!pressed || root.preview.importing)
                 return
-            const dx = mouse.x - origin.x, dy = mouse.y - origin.y
+            const point = mapToItem(root, mouse.x, mouse.y)
+            const dx = point.x - origin.x, dy = point.y - origin.y
             if (!gesture && Math.hypot(dx, dy) >= 4)
-                gesture = mouse.y >= height || Math.abs(dy) >= Math.abs(dx) ? "box" : "scrub"
-            if (gesture === "box" && (mouse.y >= height || selecting)) {
+                gesture = !startedOnRuler || point.y >= rulerHeight || Math.abs(dy) >= Math.abs(dx)
+                    ? "box" : "scrub"
+            if (gesture === "box" && (!startedOnRuler || point.y >= rulerHeight || selecting)) {
+                if (!selecting) {
+                    root.followEnabled = false
+                    if (!startedOnRuler)
+                        root.editingRequested()
+                }
                 selecting = true
-                endY = Math.max(0, Math.min(root.height, mouse.y))
+                endY = Math.max(0, Math.min(root.height, point.y))
             }
             if (selecting || gesture === "scrub") {
-                root.trackDrag(ruler, mouse.x, mouse.modifiers)
-                updateDrag(mouse.x, mouse.modifiers)
+                root.trackDrag(pointer, point.x, mouse.modifiers)
+                updateDrag(point.x, mouse.modifiers)
             }
         }
         onReleased: function(mouse) {
+            const point = mapToItem(root, mouse.x, mouse.y)
             if (selecting)
-                endY = Math.max(0, Math.min(root.height, mouse.y))
-            updateDrag(mouse.x, mouse.modifiers)
+                endY = Math.max(0, Math.min(root.height, point.y))
+            if (selecting || startedOnRuler)
+                updateDrag(point.x, mouse.modifiers)
             selecting = false
             root.stopDrag()
+            root.timelinePress = null
         }
         onCanceled: {
             if (selecting)
                 root.preview.selectClips(selectionBaseline, initialLane)
             selecting = false
             root.stopDrag()
+            root.timelinePress = null
         }
+    }
+    TimelinePointerArea {
+        objectName: "timelineRuler"
+        width: parent.width; height: scroll.y
+        rulerHeight: 36
+        enabled: root.preview.hasClips && !root.preview.importing
+        hoverEnabled: true
+        cursorShape: mouseY < rulerHeight ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
     Rectangle {
         objectName: "selectionRectangle"
         z: 5
-        visible: ruler.selecting
-        x: root.xAt(Math.min(ruler.startTime, ruler.endTime))
-        y: Math.min(ruler.origin.y, ruler.endY)
-        width: Math.abs(ruler.endTime - ruler.startTime) / root.secondsPerPixel
-        height: Math.abs(ruler.endY - ruler.origin.y)
+        readonly property var pointer: root.timelinePress
+        visible: pointer !== null && pointer.selecting
+        x: visible ? root.xAt(Math.min(pointer.startTime, pointer.endTime)) : 0
+        y: visible ? Math.min(pointer.origin.y, pointer.endY) : 0
+        width: visible ? Math.abs(pointer.endTime - pointer.startTime) / root.secondsPerPixel : 0
+        height: visible ? Math.abs(pointer.endY - pointer.origin.y) : 0
         color: root.theme.selected; opacity: .55
         border.color: root.theme.accent
     }
@@ -441,9 +469,11 @@ Item {
                 context.stroke()
             }
         }
-        MouseArea {
+        TimelinePointerArea {
             anchors.fill: parent
             onClicked: function(mouse) {
+                if (gesture)
+                    return
                 const controller = root.preview
                 const target = root.timeAt(mapToItem(root, mouse.x, mouse.y).x)
                 root.followEnabled = false
@@ -484,8 +514,11 @@ Item {
         }
     }
     Repeater {
-        model: root.preview.lanesLinked ? root.preview.gaps : []
-        GapItem { laneIndex: root.preview.activeLane; y: root.videoLaneY }
+        id: linkedGaps
+        readonly property var gaps: root.preview.lanesLinked ? root.preview.gaps : []
+        // Keep a gap's mouse grab when live selection refreshes the gap list.
+        model: gaps.length
+        GapItem { modelData: linkedGaps.gaps[index]; laneIndex: root.preview.activeLane; y: root.videoLaneY }
     }
     Repeater {
         model:2
@@ -498,8 +531,11 @@ Item {
             height: index === 0 ? root.videoLaneHeight : root.audioLaneHeight
             visible: index === 0 ? root.showVideoLane : root.preview.hasAudio
             Repeater {
-                model: root.preview.lanesLinked ? [] : lane.index === 0 ? root.preview.gaps : root.preview.audioGaps
-                GapItem { laneIndex: lane.index }
+                id: laneGaps
+                readonly property var gaps: root.preview.lanesLinked ? []
+                    : lane.index === 0 ? root.preview.gaps : root.preview.audioGaps
+                model: gaps.length
+                GapItem { modelData: laneGaps.gaps[index]; laneIndex: lane.index }
             }
             Repeater {
                 model:lane.clips

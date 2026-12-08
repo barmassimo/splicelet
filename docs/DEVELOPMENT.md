@@ -127,8 +127,9 @@ $navigationOutput = Join-Path $SpliceletRoot ('artifacts/navigation-smoke-' + (G
 
 It exercises **Edit > Split**, boundary shortcuts, ruler snapping and Alt bypass
 with linked and independent lanes, time entry and focus, wheel zoom and pan,
-Follow, Fit, the scrollbar, rectangle selection across independent lanes,
-selected length and edge scrolling in the QML window. The output folder holds
+Follow, Fit, the scrollbar, rectangle selection from the ruler, gaps and
+empty timeline space, clip and gap clicks, selected length and edge scrolling
+in the QML window. The output folder holds
 an isolated cache and timeline screenshots, including fractional playhead
 positions at two zoom levels.
 

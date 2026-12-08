@@ -488,11 +488,16 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     const auto point = [timeline](double fraction, double y) {
         return timeline->mapToScene({timeline->width() * fraction, y}).toPoint();
     };
-    const auto dragBox = [&](double start, double end, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
-        QTest::mousePress(window, Qt::LeftButton, modifiers, point(start, 10));
-        const auto audioY = number("audioLaneY") + number("audioLaneHeight") / 2;
-        QTest::mouseMove(window, point(end, audioY));
-        QTest::mouseRelease(window, Qt::LeftButton, modifiers, point(end, audioY));
+    const auto dragBox = [&](QPoint start, QPoint end, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                             bool capture = false) {
+        QTest::mousePress(window, Qt::LeftButton, modifiers, start);
+        QTest::mouseMove(window, end);
+        require(item("selectionRectangle")->isVisible(), "The rectangle did not appear during the drag.");
+        if (capture)
+            require(window->grabWindow().save(folder + "/selection-rectangle.png"),
+                    "Could not save the selection rectangle screenshot.");
+        QTest::mouseRelease(window, Qt::LeftButton, modifiers, end);
+        require(!item("selectionRectangle")->isVisible(), "The rectangle stayed visible after the drag.");
     };
     const auto wheel = [&](QPoint angles, Qt::KeyboardModifiers modifiers) {
         const auto pos = point(.3, 10);
@@ -612,10 +617,25 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     preview.unlinkAudio();
     ready();
     checkSeekSnap();
-    dragBox(.03, .97);
+    const auto videoY = number("videoLaneY");
+    const auto audioY = number("audioLaneY");
+    const auto audioCenter = audioY + number("audioLaneHeight") / 2;
+    const auto laneSeparator = audioY - 2;
+    const auto positionBeforeBox = preview.position();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point(.7, laneSeparator));
+    require(near(preview.position(), positionBeforeBox) && preview.selectionCount() == 0,
+            "Clicking between lanes changed the playhead or selection.");
+    dragBox(point(.03, 10), point(.97, audioCenter));
     require(preview.selectionCount() == 4 && near(preview.selectedLength(), duration),
             "The rectangle missed a lane or counted overlapping lane time twice.");
-    dragBox(.03, splitPosition / duration * .9, Qt::ControlModifier);
+    dragBox(point(.97, number("lanesBottom") + 8), point(.03, videoY + 10), Qt::NoModifier, true);
+    require(preview.selectionCount() == 4 && near(preview.position(), positionBeforeBox),
+            "Dragging up from below the lanes did not select both lanes without seeking.");
+    dragBox(point(.03, laneSeparator), point(.97, audioCenter));
+    require(preview.selectionCount() == 2 && preview.activeLane() == 1,
+            "A rectangle starting between lanes reached the video lane or missed the audio lane.");
+    dragBox(point(.03, 10), point(.97, audioCenter));
+    dragBox(point(.03, 10), point(splitPosition / duration * .9, audioCenter), Qt::ControlModifier);
     require(preview.selectionCount() == 2 && near(preview.selectedLength(), duration - splitPosition),
             "Ctrl rectangle did not toggle against the original selection.");
 
@@ -643,6 +663,26 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
         require(window->grabWindow().save(folder + QString("/playhead-%1x.png").arg(zoom)),
                 "Could not save the zoomed playhead screenshot.");
     }
+    timeline->setProperty("zoomDuration", 0);
+    preview.moveClip(1, splitPosition + duration * .2, 0);
+    ready();
+    auto* gap = item("gap_0_0");
+    const auto gapPoint = gap->mapToScene({gap->width() / 2, 4}).toPoint();
+    const auto clipPoint = point(.97, videoY + 20);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, gapPoint);
+    const auto gapSeek = preview.position();
+    require(gapSeek > splitPosition, "A gap click did not seek inside the gap.");
+    dragBox(gapPoint, clipPoint);
+    require(preview.selectionCount() == 1 && preview.activeLane() == 0
+                && near(preview.position(), gapSeek),
+            "Dragging from inside a gap did not select the adjacent video clip without seeking.");
+    preview.selectClips({}, 0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, clipPoint);
+    require(preview.selectionCount() == 1 && near(preview.position(), gapSeek),
+            "A clip click did not select the clip without seeking.");
+    QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, clipPoint);
+    require(preview.position() > gapSeek, "A clip double-click did not seek.");
+    ready();
 }
 void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& files, const QString& folder) {
     const auto require = [](bool condition, const char* message) {
