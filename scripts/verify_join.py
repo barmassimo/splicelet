@@ -132,6 +132,34 @@ def main():
     assert internal["frames"] == crossfade["frames"] and internal_pcm == crossfade_pcm
     assert (output/"crossfade/original.mp4").read_bytes() == (output/"internal/joined.mp4").read_bytes()
 
+    four_clips = [*overlap, add_third, {"op": "move", "index": 2, "position": 5},
+                  {"op": "append", "path": str(first)}]
+    original_four, original_four_pcm = probe("four-clips", four_clips, [{"name": "original.mp4"}])
+    direct, direct_pcm = probe("join-four", [
+        *four_clips, select_pair[0], {"op": "select", "index": 3, "extend": True}, join, undo, redo,
+    ], [{"name": "joined.mp4", "selected": True}])
+    repeated, repeated_pcm = probe("join-four-in-pairs", [
+        *four_clips, *select_pair, join, *select_pair, join, *select_pair, join,
+    ])
+    before_join, after_join, undone, redone = direct["states"][-4:]
+    assert len(before_join["clips"]) == 4 and len(before_join["selected"]) == 4
+    assert len(after_join["clips"]) == 1 and len(after_join["selected"]) == 1
+    assert undone["clips"] == before_join["clips"] and undone["selected"] == before_join["selected"]
+    assert redone == after_join == repeated["states"][-1]
+    assert direct["frames"] == repeated["frames"] == original_four["frames"]
+    assert direct_pcm == repeated_pcm == original_four_pcm
+    assert (output/"four-clips/original.mp4").read_bytes() == (output/"join-four/joined.mp4").read_bytes()
+
+    skipped, _ = probe("join-skipped-clip", [
+        *four_clips, *select_pair, {"op": "select", "index": 3, "toggle": True}, join,
+    ], render=False)
+    assert skipped["states"][-1] == skipped["states"][-2]
+    gapped, _ = probe("join-across-gap", [
+        add_second, add_third, {"op": "move", "index": 1, "position": 5},
+        select_pair[0], {"op": "select", "index": 2, "extend": True}, join,
+    ], render=False)
+    assert gapped["states"][-1] == gapped["states"][-2]
+
     child_fade = {"op": "fade", "out": 3}
     before_join, before_join_pcm = probe("child-fade", [*overlap, child_fade])
     after_join, after_join_pcm = probe("joined-child-fade", [*overlap, child_fade, *select_pair, join])

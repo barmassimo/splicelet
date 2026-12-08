@@ -164,7 +164,8 @@ listening before playback. The native self-test checks both PCM formats, partial
 sample writes and peak hold without an audio device.
 
 `scripts/verify_join.py` adds `artifacts/join-tests-*` evidence. It compares preview
-RGB, offline PCM and MP4 before and after a bare Join. It checks a six-second fade
+RGB, offline PCM and MP4 before and after a bare Join, including a four-clip
+join compared with repeated two-clip joins. It checks a six-second fade
 across a seam, an external crossfade through an internal one, partial export,
 movement, trim, split and Undo/Redo. The QML smoke exercises the Join shortcut
 and separate audio and video fade fields in Properties. It also checks Unlink

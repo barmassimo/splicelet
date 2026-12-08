@@ -84,6 +84,11 @@ immediately and resumes audio as soon as samples from the destination arrive.
 The picture updates as decoding catches up. During playback, the editor reads
 ahead at cuts and crossfades. A split or move during playback takes effect in the audio as
 soon as the device finishes the samples it has already queued.
+
+During playback, repeated Ctrl+Left presses less than one second apart
+step backward through successive boundaries. A longer pause, a manual seek
+or a change of active lane starts the next jump from the current playhead.
+
 Audio plays as stereo at 48 kHz when a compatible output device is available.
 `-Muted` disables device output and uses a wall clock.
 Full screen shows the preview and keeps the playback shortcuts available.
@@ -151,12 +156,14 @@ and counts overlaps and linked pairs once.
   edge. Keep **Ctrl** held when releasing a clip drag to copy at the drop
   position. Ctrl+drag copies consecutive selections together with their gaps.
   The duplicates carry the original names, ranges and fades and become selected.
-- Select exactly two consecutive clips that touch or partially overlap, then
+- Select two or more consecutive clips that touch or partially overlap, then
   press **J** or choose **Edit > Join**. The result is one selectable clip on
-  the edited lane and its linked partner, when linked. Its internal crossfade stays in the preview and export. You can
-  join the result again, move it, trim its outside edges on their source grids,
-  or split it outside transitions, including at a touching join. Trimming stops
-  before the edge fragment would disappear or change an internal transition.
+  the edited lane and its linked partner, when linked. Join groups the clips
+  from left to right and can be undone in one step. Internal crossfades stay
+  in the preview and export. You can join the result again, move it, trim its
+  outside edges on their source grids, or split it outside transitions,
+  including at a touching join. Trimming stops before the edge fragment would
+  disappear or change an internal transition.
 - With one clip selected, type a name in **Properties** and press Enter or leave
   the field to commit it. Names can have up to 120 characters. Clear the field
   to restore the automatic name. Splits and duplicates inherit the name and a

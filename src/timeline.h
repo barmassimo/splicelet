@@ -131,6 +131,7 @@ private:
     void extendStart(State&, Time amount) const;
     void appendParts(const Clip&, Time offset, std::vector<Layer>& parents, std::vector<Part>&) const;
     std::optional<std::pair<Clip,Clip>> splitClip(const Clip&, double position, uint64_t& nextId) const;
+    std::optional<size_t> firstJoinIndex() const;
     struct TrimLimit { Time time; bool exclusive = false; };
     std::optional<Clip> trimClip(Clip, Edge, double position, TrimLimit minimum, TrimLimit maximum) const;
     void limitFades(Clip&) const;

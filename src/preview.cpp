@@ -579,6 +579,7 @@ void Preview::setupSink() {
 }
 void Preview::request(double position, bool playing, RequestKind kind) {
     if (!source_ || closed_) return;
+    if (kind != RequestKind::BoundaryNavigation) backwardBoundaryTimer_.invalidate();
     const auto extent = duration();
     position_ = std::clamp(position,0.,extent);
     auto parts = std::make_shared<const std::vector<edit::Part>>(timeline_->parts());
@@ -607,7 +608,8 @@ void Preview::request(double position, bool playing, RequestKind kind) {
     prepared_ = hasClips();
     frameReady_ = false;
     playing_ = playing && prepared_;
-    liveSeek_ = kind == RequestKind::Navigation && playing_ && position_ < extent;
+    liveSeek_ = (kind == RequestKind::Navigation || kind == RequestKind::BoundaryNavigation) &&
+        playing_ && position_ < extent;
     double audioPosition = position_;
     if (keepClock) {
         if (io_) {
@@ -667,6 +669,7 @@ void Preview::toggle() {
 }
 void Preview::seek(double position) {
     if (!source_ || importing_ || !std::isfinite(position)) return;
+    backwardBoundaryTimer_.invalidate();
     position = std::clamp(position,0.,duration());
     if (position < duration()) position = timeline_->snap(position);
     if (liveSeek_ && position == base_) return;
@@ -708,8 +711,21 @@ bool Preview::seekText(const QString& text) {
 }
 void Preview::jumpBoundary(int direction) {
     if (!timeline_ || importing_ || direction == 0) return;
-    const double target = timeline_->boundary(position_, direction > 0 ? 1 : -1);
-    if (target != position_) request(target,playing_ && target < duration(),RequestKind::Navigation);
+    constexpr auto repeatWindowMs = 1000;
+    const bool chainBackward = playing_ && direction < 0;
+    const bool repeat = chainBackward && backwardBoundaryTimer_.isValid() &&
+        backwardBoundaryTimer_.elapsed() < repeatWindowMs;
+    const double from = repeat ? lastBackwardBoundary_ : position_;
+    const double target = timeline_->boundary(from, direction > 0 ? 1 : -1);
+    if (chainBackward) {
+        lastBackwardBoundary_ = target;
+        backwardBoundaryTimer_.start();
+    } else {
+        backwardBoundaryTimer_.invalidate();
+    }
+    if (target != from)
+        request(target, playing_ && target < duration(),
+            chainBackward ? RequestKind::BoundaryNavigation : RequestKind::Navigation);
 }
 QVariantMap Preview::selectionRange() const {
     const auto range = timeline_ ? timeline_->selectionWindow() : std::nullopt;
@@ -839,7 +855,9 @@ void Preview::setSelectedFade(const QString& clipId, bool video, bool fadeIn, do
 }
 void Preview::selectClip(int index,bool toggle,bool extend,int lane) {
     if (timeline_ && !importing_ && index >= 0) {
+        const auto previousLane = activeLane();
         timeline_->select(size_t(index),toggle,extend,track(lane));
+        if (activeLane() != previousLane) backwardBoundaryTimer_.invalidate();
         Q_EMIT editChanged();
     }
 }
@@ -847,7 +865,9 @@ void Preview::selectClips(const QVariantList& ids, int lane) {
     if (!timeline_ || importing_) return;
     std::set<uint64_t> selected;
     for (const auto& id : ids) selected.insert(id.toULongLong());
+    const auto previousLane = activeLane();
     timeline_->selectClips(selected, track(lane));
+    if (activeLane() != previousLane) backwardBoundaryTimer_.invalidate();
     Q_EMIT editChanged();
 }
 QVariantMap Preview::trimTarget(int index, bool left, double position, int lane) const {

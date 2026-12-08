@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <intrin.h>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -489,37 +490,49 @@ const Clip* Model::singleSelection() const {
     const auto clip = std::ranges::find(clips,*state_.selected.begin(),&Clip::id);
     return clip == clips.end() ? nullptr : &*clip;
 }
-bool Model::canJoin() const {
-    if (state_.selected.size() != 2) return false;
+std::optional<size_t> Model::firstJoinIndex() const {
+    const auto count = std::ssize(state_.selected);
+    if (count < 2 || UINT64_MAX - state_.nextId < uint64_t(count)) return std::nullopt;
     const auto& clips = state_.forLane(state_.active);
     const auto first = std::ranges::find_if(clips, [&](const Clip& clip) {
         return state_.selected.contains(clip.id);
     });
-    if (first == clips.end()) return false;
-    const auto second = std::next(first);
-    return second != clips.end() && state_.selected.contains(second->id)
-        && !(end(*first) < second->start);
+    if (clips.end() - first < count) return std::nullopt;
+    const auto last = first + count;
+    for (auto next = first + 1; next != last; ++next) {
+        if (!state_.selected.contains(next->id) || end(*(next - 1)) < next->start)
+            return std::nullopt;
+    }
+    return size_t(first - clips.begin());
+}
+bool Model::canJoin() const {
+    return firstJoinIndex().has_value();
 }
 bool Model::join() {
-    if (!canJoin()) return false;
+    const auto index = firstJoinIndex();
+    if (!index) return false;
     State candidate = state_;
     auto& clips = candidate.forLane(candidate.active);
-    const auto first = std::ranges::find_if(clips, [&](const Clip& clip) {
-        return candidate.selected.contains(clip.id);
-    });
-    const auto second = std::next(first);
-    Clip joined;
-    joined.id = candidate.nextId++;
-    joined.start = first->start;
-    joined.name = first->name;
-    joined.children.reserve(2);
-    joined.children.push_back(std::move(*first));
-    joined.children.push_back(std::move(*second));
-    for (auto& child : joined.children) child.start = child.start - joined.start;
+    const auto first = clips.begin() + *index;
+    const auto last = first + std::ssize(candidate.selected);
+    Clip joined = std::move(*first);
+    for (auto next = first + 1; next != last; ++next) {
+        // Keep the same nesting as repeated two-clip joins, with a single history entry.
+        Clip pair;
+        pair.id = candidate.nextId++;
+        pair.start = joined.start;
+        pair.name = joined.name;
+        pair.children.reserve(2);
+        joined.start = Time{};
+        next->start = next->start - pair.start;
+        pair.children.push_back(std::move(joined));
+        pair.children.push_back(std::move(*next));
+        joined = std::move(pair);
+    }
     candidate.selected = {joined.id};
     candidate.anchorFor(candidate.active) = joined.id;
     *first = std::move(joined);
-    clips.erase(second);
+    clips.erase(first + 1, last);
     if (!valid(clips)) return false;
     remember();
     state_ = std::move(candidate);

@@ -220,7 +220,7 @@ private:
     void updateFrameIndex(const std::vector<edit::Part>& parts);
     void runImport(std::stop_token stop);
     void runDecoder(bool audio, std::stop_token stop);
-    enum class RequestKind { Refresh, Navigation, Edit };
+    enum class RequestKind { Refresh, Navigation, BoundaryNavigation, Edit };
     void request(double position, bool playing, RequestKind kind = RequestKind::Refresh);
     void stopSink();
     void tick();
@@ -238,6 +238,8 @@ private:
     bool prepared_ = false, frameReady_ = false, liveSeek_ = false;
     bool int16_ = false, fittedFrames_ = false;
     double position_ = 0, base_ = 0, progress_ = 0, volume_ = 1, importMs_ = 0, seekMs_ = 0;
+    QElapsedTimer backwardBoundaryTimer_;
+    double lastBackwardBoundary_ = 0.;
     double savedVolume_ = 1.;
     int revision_ = 0;
     QString status_ = "Import a source to begin.", audioStatus_;

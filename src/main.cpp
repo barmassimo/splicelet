@@ -432,6 +432,42 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     require(near(preview.position(), 0), "Ctrl+Left missed the project start.");
     ready();
 
+    // The playback clock can tick while QTest delivers a key press and release.
+    constexpr double playbackTolerance = .08;
+    const auto playPastSplit = [&] {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (preview.position() <= splitPosition + playbackTolerance && timeout.elapsed() < 350) QTest::qWait(10);
+        require(preview.playing() && preview.position() > splitPosition + playbackTolerance,
+            "Playback did not advance past the split.");
+    };
+    const auto jumpBackToSplit = [&] {
+        QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+        if (!preview.playing() || std::abs(preview.position() - splitPosition) >= playbackTolerance)
+            throw std::runtime_error(QString("Ctrl+Left during Play landed at %1 s instead of the split at %2 s (%3).")
+                .arg(preview.position()).arg(splitPosition).arg(preview.status()).toStdString());
+    };
+    preview.seek((duration + splitPosition) / 2);
+    ready();
+    QTest::keyClick(window, Qt::Key_Space);
+    playPastSplit();
+    jumpBackToSplit();
+    QTest::qWait(650);
+    playPastSplit();
+    QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+    if (!preview.playing() || preview.position() >= playbackTolerance)
+        throw std::runtime_error(QString("The second Ctrl+Left during Play landed at %1 s instead of the start (%2).")
+            .arg(preview.position()).arg(preview.status()).toStdString());
+
+    preview.seek((duration + splitPosition) / 2);
+    playPastSplit();
+    jumpBackToSplit();
+    QTest::qWait(1100);
+    playPastSplit();
+    jumpBackToSplit();
+    QTest::keyClick(window, Qt::Key_Space);
+    ready();
+
     auto* field = item("timeField");
     field->forceActiveFocus();
     QTest::keyClick(window, Qt::Key_F);
@@ -1123,10 +1159,8 @@ int main(int argc, char** argv) {
                     } else if (phase==32&&!preview.busy()) {
                         window->grabWindow().save(folder+"/crossfade.png");
                         if (parser.isSet("join-smoke")) {
-                            preview.selectClip(0);
-                            preview.selectClip(1,false,true);
-                            QTest::keyClick(window,Qt::Key_J);
-                            phase = 34;
+                            preview.appendSource(1);
+                            phase = 36;
                         } else {
                             preview.exportTo(QUrl::fromLocalFile(folder+"/crossfade.mp4"));
                             phase = 33;
@@ -1135,6 +1169,13 @@ int main(int argc, char** argv) {
                         if (!QFileInfo::exists(folder+"/crossfade.mp4") || !preview.exportStatus().startsWith("Exported:"))
                             throw std::runtime_error("Crossfade export failed: "+preview.exportStatus().toStdString());
                         finishSmoke();
+                    } else if (phase==36 && !preview.busy()) {
+                        if (preview.clips().size()!=3)
+                            throw std::runtime_error("Could not prepare three clips for the Join shortcut.");
+                        preview.selectClip(0);
+                        preview.selectClip(2,false,true);
+                        QTest::keyClick(window,Qt::Key_J);
+                        phase = 34;
                     } else if (phase==34 && !preview.busy()) {
                         if (preview.clips().size()!=1 || preview.selectionCount()!=1)
                             throw std::runtime_error("Join shortcut did not select a single joined clip.");

@@ -33,9 +33,10 @@ There is no hardware decode or GPU compositor.
 
 The Qt-independent model stores ordered clips with stable IDs, project starts and
 shared timeline extent. Source clips retain a source index, half-open ranges on
-the source grid and trim reserves. A Join groups two touching or partially
-overlapping consecutive clips as children with relative starts. Children retain
-their timing and effects. Join creates one history entry and writes no media.
+the source grid and trim reserves. A Join groups two or more touching or
+partially overlapping consecutive clips from left to right, using the same
+nesting as repeated two-clip joins. Children retain their timing and effects.
+Join creates one history entry and writes no media.
 Each sibling list permits partial overlaps between consecutive clips. Equal
 starts, full containment and triple overlaps within a sibling list are rejected.
 Linked mode shares one top-level list. Unlink snapshots an independent audio
@@ -213,8 +214,10 @@ The QML window contains the Sources and Properties tabs, fitted preview, transpo
 clip lanes. Clip clicks select without seeking; the ruler navigates and
 gap controls close gaps. The timeline viewport maps project seconds into pixels
 for the ruler, clip geometry and pointer gestures. Zoom, panning and Follow
-are QML view state. Boundary jumps use the active lane's model edges, and the
-selected length merges occupied intervals across the selected clips. Model
+are QML view state. Boundary jumps use the active lane's model edges. During
+playback, repeated backward jumps within one second use the last jump target
+instead of the advancing playback position. The selected length merges
+occupied intervals across the selected clips. Model
 notifications are separate from transport ticks,
 so clip delegates are not rebuilt on every clock update. Modal dialogs gate
 transport/edit shortcuts. Full screen moves the fitted preview into the full

@@ -1072,7 +1072,7 @@ ApplicationWindow {
                         ] },
                         { title: "Timeline editing", entries: [
                             ["S", "Split at the playhead"], ["D", "Duplicate clip"],
-                            ["J", "Join two consecutive selected clips"], ["Delete", "Delete selected clips"],
+                            ["J", "Join consecutive selected clips"], ["Delete", "Delete selected clips"],
                             ["Ctrl+Z", "Undo"], ["Ctrl+Shift+Z / Ctrl+Y", "Redo"],
                             ["Double-click clip", "Seek to the clicked point"], ["Ctrl+click", "Toggle clip selection"],
                             ["Shift+click", "Select a range of clips"], ["Ctrl+Shift+click", "Add a range to the selection"],
