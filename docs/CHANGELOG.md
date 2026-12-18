@@ -1,14 +1,38 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 - 2026-12-18
+
+### Added
+
+- Loop the selected time range with **L** or the Loop button. The loop
+  follows the selection and includes gaps between selected clips.
 
 - Add green manual markers shared across copies of a video source. Use M
   or the clip menu to add them. Move, rename and delete them on the ruler
   with Undo, Redo and project persistence.
-
 - Show embedded chapter markers on the timeline ruler with source and edited
   times on hover. Click a marker to seek to its exact timeline time.
   Existing source indexes rebuild once on next use.
+
+### Changed
+
+- Join two or more consecutive clips in one undoable operation while
+  preserving internal transitions.
+- Start a selection rectangle from the ruler, a gap or empty lane space.
+  Hold Ctrl to toggle the clips it touches across both lanes.
+- During playback, press Ctrl+Left repeatedly to step back through
+  successive clip boundaries. Use Alt+wheel to zoom the audio waveform.
+- Open the Sources panel by default and simplify the source controls
+  and preview layout.
+- Show export progress and results separately from editor messages.
+  Ask before replacing an existing MP4 and check that the destination
+  has not changed before publishing the rendered file.
+- Simplify the Windows launch and portable build scripts. Compare
+  regressions against a tagged C++ baseline.
+
+### Fixed
+
+- Keep video thumbnails anchored to their clips while scrolling.
 
 ## 2.0.0 - 2026-12-06
 
