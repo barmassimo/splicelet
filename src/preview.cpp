@@ -314,6 +314,7 @@ bool Preview::saveProject(const QUrl& url) {
         document.volume = volume_;
         document.sourceOrder = timeline_->sourceOrder();
         const std::set<size_t> visible(document.sourceOrder.begin(),document.sourceOrder.end());
+        std::erase_if(document.timeline.markers,[&](const auto& marker) { return !visible.contains(marker.source); });
         const std::filesystem::path destination(file.absoluteFilePath().toStdWString());
         for (size_t id = 0; id < sources_.size(); ++id) {
             const auto& index = *sources_[id];
@@ -699,6 +700,12 @@ void Preview::seek(double position) {
     if (liveSeek_ && position == base_) return;
     request(position,playing_,RequestKind::Navigation);
 }
+void Preview::seekChapter(double position) {
+    if (!source_ || importing_ || !std::isfinite(position)) return;
+    // A chapter can fall between frame boundaries or outside the active loop.
+    const bool insideLoop = !loopRange_ || (position >= loopRange_->first && position < loopRange_->second);
+    request(position, playing_ && insideLoop, RequestKind::Navigation);
+}
 void Preview::jump(double seconds) {
     if (!hasClips() || importing_) return;
     const double target = std::clamp(position_+seconds,0.,duration());
@@ -754,6 +761,79 @@ void Preview::jumpBoundary(int direction) {
 QVariantMap Preview::selectionRange() const {
     const auto range = timeline_ ? timeline_->selectionWindow() : std::nullopt;
     return {{"start", range ? range->first : 0.}, {"end", range ? range->second : duration()}};
+}
+QVariantList Preview::manualMarkers() const {
+    QVariantList result;
+    if (!timeline_ || timeline_->state().markers.empty()) return result;
+    const auto& markers = timeline_->state().markers;
+    for (const auto& part : timeline_->parts(edit::Lane::Video)) {
+        const double start = part.sourceStart.seconds(), end = part.sourceEnd.seconds();
+        for (size_t i = 0; i < markers.size(); ++i) {
+            const auto& marker = markers[i];
+            if (marker.source != part.source || marker.position < start || marker.position >= end) continue;
+            result.append(QVariantMap{{"marker",int(i)},{"time",part.start.seconds() + (marker.position - start)},
+                {"sourceTime",marker.position},{"start",part.start.seconds()},{"end",part.end.seconds()},
+                {"title",QString::fromStdString(marker.title)}});
+        }
+    }
+    return result;
+}
+void Preview::addMarker(double time, int clip) {
+    if (!timeline_ || importing_ || !std::isfinite(time)) return;
+    const auto& state = timeline_->state();
+    // At overlaps prefer the selected video clip, then the uppermost (later) clip.
+    const edit::Clip* target = nullptr;
+    for (size_t i = 0; i < state.clips.size(); ++i) {
+        const auto& c = state.clips[i];
+        if ((clip >= 0 && size_t(clip) != i) || time < c.start.seconds() || time >= timeline_->end(c).seconds()) continue;
+        target = &c;
+        if (state.selected.contains(c.id)) break;
+    }
+    if (target) {
+        const auto parts = timeline_->parts(*target);
+        for (const auto& part : std::views::reverse(parts)) {
+            if (time < part.start.seconds() || time >= part.end.seconds() || !sources_[part.source]->video) continue;
+            const double position = part.sourceStart.seconds() + (time - part.start.seconds());
+            const auto index = state.markers.size();
+            if (timeline_->setMarker(index,edit::Marker{part.source,position,"Marker " + std::to_string(index+1)}))
+                Q_EMIT editChanged();
+            return;
+        }
+    }
+    setStatus("Place the playhead on a video clip to add a marker.");
+    Q_EMIT changed();
+}
+void Preview::moveMarker(int index, double delta) {
+    if (!timeline_ || importing_ || size_t(index) >= timeline_->state().markers.size()) return;
+    auto marker = timeline_->state().markers[index];
+    marker.position = std::max(0.,marker.position + delta);
+    if (timeline_->setMarker(index,std::move(marker))) Q_EMIT editChanged();
+}
+void Preview::renameMarker(int index, const QString& title) {
+    if (!timeline_ || importing_ || size_t(index) >= timeline_->state().markers.size() ||
+        title.trimmed().isEmpty() || !project::validClipName(title)) return;
+    auto marker = timeline_->state().markers[index];
+    marker.title = title.trimmed().toStdString();
+    if (timeline_->setMarker(index,std::move(marker))) Q_EMIT editChanged();
+}
+void Preview::deleteMarker(int index) {
+    if (timeline_ && !importing_ && index >= 0 && timeline_->setMarker(index,std::nullopt)) Q_EMIT editChanged();
+}
+QVariantList Preview::chapterMarkers() const {
+    QVariantList result;
+    if (!timeline_ || std::ranges::none_of(sources_, [](const auto& s) { return !s->chapters.empty(); }))
+        return result;
+    for (const auto& part : timeline_->parts(edit::Lane::Video)) {
+        const auto& chapters = sources_.at(part.source)->chapters;
+        const double start = part.sourceStart.seconds(), end = part.sourceEnd.seconds();
+        const double offset = part.start.seconds() - start;
+        auto it = std::ranges::lower_bound(chapters, start, {}, &media::Chapter::position);
+        for (; it != chapters.end() && it->position < end; ++it) {
+            result.append(QVariantMap{{"time",it->position + offset},{"sourceTime",it->position},
+                {"title",QString::fromStdString(it->title)}});
+        }
+    }
+    return result;
 }
 QVariantList Preview::clipItems(edit::Lane lane) const {
     QVariantList result;

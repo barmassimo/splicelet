@@ -18,7 +18,7 @@ ApplicationWindow {
     readonly property bool fileDialogsClosed: !preview.openingProject && !picker.visible
         && !projectPicker.visible && !projectSavePicker.visible && !projectErrorDialog.visible
         && !savePicker.visible && !exportOptions.visible && !overwriteDialog.visible && !discardDialog.visible && !about.visible
-        && !spaceDialog.visible && !shortcutsDialog.visible
+        && !spaceDialog.visible && !shortcutsDialog.visible && !editTimeline.markerPopupOpen
     readonly property bool transportKeysEnabled: fileDialogsClosed && !properties.editing && !timeField.activeFocus
     readonly property bool canOpenProject: !preview.importing && !preview.exporting && transportKeysEnabled
     Theme { id: theme }
@@ -369,6 +369,11 @@ ApplicationWindow {
                 }
             }
             MenuItem { action: joinAction }
+            MenuItem {
+                text: "Add Marker"
+                enabled: addMarkerShortcut.enabled
+                onTriggered: preview.addMarker(preview.position, -1)
+            }
             MenuItem { action: deleteAction }
             MenuItem {
                 action: duplicateAction
@@ -433,6 +438,13 @@ ApplicationWindow {
     Shortcut { sequence: "Space"; enabled: root.transportKeysEnabled; onActivated: preview.toggle() }
     Shortcut { sequence: "L"; autoRepeat: false; enabled: root.transportKeysEnabled && loopButton.enabled; onActivated: preview.toggleLoop() }
     Shortcut { sequence: "S"; autoRepeat: false; enabled: root.transportKeysEnabled && splitAction.enabled; onActivated: splitAction.trigger() }
+    Shortcut {
+        id: addMarkerShortcut
+        sequence: "M"
+        autoRepeat: false
+        enabled: root.transportKeysEnabled && preview.hasVideo && !preview.importing && !editTimeline.gestureActive
+        onActivated: preview.addMarker(preview.position, -1)
+    }
     Shortcut { sequence: "D"; autoRepeat: false; enabled: root.transportKeysEnabled && duplicateAction.enabled; onActivated: duplicateAction.trigger() }
     Shortcut { sequence: "Left"; enabled: root.transportKeysEnabled; onActivated: preview.jump(-5) }
     Shortcut { sequence: "Right"; enabled: root.transportKeysEnabled; onActivated: preview.jump(5) }
@@ -1098,6 +1110,7 @@ ApplicationWindow {
                         ] },
                         { title: "Timeline editing", entries: [
                             ["S", "Split at the playhead"], ["D", "Duplicate clip"],
+                            ["M", "Add marker at the playhead"],
                             ["J", "Join consecutive selected clips"], ["Delete", "Delete selected clips"],
                             ["Ctrl+Z", "Undo"], ["Ctrl+Shift+Z / Ctrl+Y", "Redo"],
                             ["Double-click clip", "Seek to the clicked point"], ["Ctrl+click", "Toggle clip selection"],

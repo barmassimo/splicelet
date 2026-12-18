@@ -58,6 +58,12 @@ struct Part {
     ClipFades fades;
     bool operator==(const Part&) const = default;
 };
+struct Marker {
+    size_t source;
+    double position;
+    std::string title;
+    bool operator==(const Marker&) const = default;
+};
 struct State {
     std::vector<Clip> clips;
     std::set<uint64_t> selected;
@@ -68,6 +74,7 @@ struct State {
     Lane active = Lane::Video;
     std::optional<uint64_t> audioAnchor;
     Time leadingShift; // Accumulated origin changes for playhead restoration in this history.
+    std::vector<Marker> markers;
     bool linked() const { return !audioClips; }
     const std::vector<Clip>& forLane(Lane lane) const {
         return audioClips && lane == Lane::Audio ? *audioClips : clips;
@@ -99,6 +106,7 @@ public:
     bool duplicate(double position);
     bool addSpace(Edge side, Time amount);
     bool rename(uint64_t id, std::string name);
+    bool setMarker(size_t index, std::optional<Marker> marker);
     Time length(const Clip& c) const;
     Time end(const Clip& c) const { return c.start + length(c); }
     std::vector<Part> parts(Lane lane = Lane::Video) const;

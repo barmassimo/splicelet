@@ -44,6 +44,8 @@ class Preview final : public QObject {
     Q_PROPERTY(double duration READ duration NOTIFY editChanged)
     Q_PROPERTY(QVariantList clips READ clips NOTIFY editChanged)
     Q_PROPERTY(QVariantList audioClips READ audioClips NOTIFY editChanged)
+    Q_PROPERTY(QVariantList chapterMarkers READ chapterMarkers NOTIFY editChanged)
+    Q_PROPERTY(QVariantList manualMarkers READ manualMarkers NOTIFY editChanged)
     Q_PROPERTY(QVariantList audioGaps READ audioGaps NOTIFY editChanged)
     Q_PROPERTY(bool lanesLinked READ lanesLinked NOTIFY editChanged)
     Q_PROPERTY(int activeLane READ activeLane NOTIFY editChanged)
@@ -97,6 +99,12 @@ public:
     bool hasAudio() const;
     double duration() const { return timeline_ ? timeline_->state().extent.seconds() : 0.; }
     QVariantList clips() const { return clipItems(edit::Lane::Video); }
+    QVariantList chapterMarkers() const;
+    QVariantList manualMarkers() const;
+    Q_INVOKABLE void addMarker(double time, int clip);
+    Q_INVOKABLE void moveMarker(int index, double delta);
+    Q_INVOKABLE void renameMarker(int index, const QString& title);
+    Q_INVOKABLE void deleteMarker(int index);
     QVariantList audioClips() const { return clipItems(edit::Lane::Audio); }
     QVariantList gaps() const { return gapItems(edit::Lane::Video); }
     QVariantList audioGaps() const { return gapItems(edit::Lane::Audio); }
@@ -158,6 +166,7 @@ public:
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void toggleLoop();
     Q_INVOKABLE void seek(double position);
+    Q_INVOKABLE void seekChapter(double position);
     Q_INVOKABLE bool seekText(const QString& text);
     Q_INVOKABLE void jump(double seconds);
     Q_INVOKABLE void jumpBoundary(int direction);

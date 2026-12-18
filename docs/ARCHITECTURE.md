@@ -136,6 +136,21 @@ a checksum and atomic publication. The worker rebuilds the exact source grid
 from either cached or freshly inspected data. Missing, unreadable, invalid
 or incompatible entries fall back to source inspection.
 
+The index also stores chapter titles and source-relative start times.
+Inspection compares chapter timestamps in their own time bases against the
+video origin and final frame end, since data tracks may outlast the video.
+Preview maps chapter starts through half-open video part ranges, so a split
+at a chapter leaves the marker on the right. Audio parts add no markers.
+A marker click uses its mapped time directly, bypassing pixel conversion,
+boundary snapping and frame snapping. Drags retain normal ruler behavior.
+
+Manual markers belong to timeline state and its undo snapshots. The optional
+`timeline.markers` project array stores a source ID, source-relative time in
+seconds and title per marker. Only visible catalog sources are serialized.
+Preview projects each record onto every matching video part using the same
+half-open ranges as chapters. A drag changes the source position once on
+release. No marker data enters media indexes or export jobs.
+
 The visuals worker processes one source at a time. It builds source waveform
 peak bands from stereo PCM sample anchors and decodes sparse keyframes into
 small thumbnails. Removing a source or replacing the project cancels obsolete

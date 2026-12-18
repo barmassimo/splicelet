@@ -69,6 +69,7 @@ last saved timeline and source library. Export produces a rendered MP4.
 | Previous/next boundary on the active lane | Ctrl+Left / Ctrl+Right |
 | Start/end of project | Home / End |
 | Seek | Click or drag horizontally on the ruler, or double-click a clip body |
+| Add a shared marker | M at the playhead, or right-click a video clip and choose **Add Marker** |
 | Seek to a time | Enter seconds or `hh:mm:ss.mmm` in the time field |
 | Listening volume | Volume slider, 0–200%, with 100% marked in red |
 | Mute and restore listening volume | Speaker button |
@@ -127,6 +128,28 @@ or drawing a selection rectangle. Follow centers the playhead even near the
 project edges and highlights it in orange. Home and End also center it when
 zoomed. Manual panning and pressing the ruler or a clip turn Follow off.
 Importing media or opening a project resets the timeline view.
+
+Amber triangles on the ruler mark embedded chapters, including OBS markers.
+Only chapter starts strictly inside the source video appear. Hover for the
+title and time. If the clip has shifted, **Timeline** shows the edited time
+and **Source** shows the original time. Markers follow the video when you
+trim, move or copy it. Click a triangle to place the playhead at the exact
+chapter time, even between frames. Clicking outside a playing loop pauses
+playback at the marker. Dragging still works as elsewhere on the ruler.
+Markers do not act as snap targets or affect export.
+
+Green triangles are manual markers. Press **M** or choose **Edit > Add Marker**
+at the playhead. In an overlap, select the intended video clip first.
+Right-click a clip and choose **Add Marker** to use the pointer position.
+Click a green triangle to seek, drag it within the clip to move it, or
+double-click to rename it. Its right-click menu offers **Rename Marker**
+and **Delete Marker**. Amber chapters stay fixed.
+
+Each manual marker belongs to a point in the source video. Adding, renaming,
+moving or deleting it updates every copy containing that point. Trimming
+hides markers outside the visible range. Extending the clip reveals them
+again. Marker edits support Undo and Redo and are saved in the project.
+The source file and exported video are unchanged.
 
 The audio lane shows combined stereo source peaks before fades and listening
 volume. Waveform zoom changes only the drawing and is saved with the project.

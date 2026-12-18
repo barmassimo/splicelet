@@ -19,7 +19,7 @@ namespace {
 constexpr qsizetype digestSize = 32;
 constexpr qsizetype maxCacheBytes = 128 * 1024 * 1024;
 // Increment when index fields or inspection/timing rules change.
-constexpr quint32 indexVersion = 1;
+constexpr quint32 indexVersion = 2;
 
 QString cacheFile(const QString& directory, const QString& path) {
     const auto key = QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex();
@@ -67,6 +67,18 @@ std::optional<media::Index> readCachedIndex(const QString& directory, const QStr
     media::Index index;
     index.path = path.toStdString();
     transferMetadata([&](auto&... fields) { (stream >> ... >> fields); },index);
+    quint32 chapters = 0;
+    stream >> chapters;
+    for (quint32 i = 0; i < chapters; ++i) {
+        if (cancelled()) return std::nullopt;
+        double position;
+        quint32 length;
+        stream >> position >> length;
+        if (stream.status() != QDataStream::Ok || !std::isfinite(position) || position <= 0 ||
+            (!index.chapters.empty() && position < index.chapters.back().position) ||
+            length > buffer.bytesAvailable()) return std::nullopt;
+        index.chapters.push_back({position, buffer.read(length).toStdString()});
+    }
     quint64 frames = 0, anchors = 0;
     stream >> frames >> anchors;
     if (stream.status() != QDataStream::Ok || frames > maxCacheBytes/8 || anchors > maxCacheBytes/16 ||
@@ -111,6 +123,13 @@ void writeCachedIndex(const QString& directory, const media::Index& index,
     QDataStream stream(&payload,QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_0);
     transferMetadata([&](const auto&... fields) { (stream << ... << fields); },index);
+    stream << quint32(index.chapters.size());
+    for (const auto& chapter : index.chapters) {
+        if (cancelled() || payload.size() + 12 + chapter.title.size() > maxCacheBytes) return;
+        stream << chapter.position << quint32(chapter.title.size());
+        stream.writeRawData(chapter.title.data(), int(chapter.title.size()));
+    }
+    if (payload.size() + index.pts.size()*8 + index.anchors.size()*16 + 16 > maxCacheBytes) return;
     stream << quint64(index.pts.size()) << quint64(index.anchors.size());
     for (size_t i = 0; i < index.pts.size(); ++i) {
         if (i%4096 == 0 && cancelled()) return;

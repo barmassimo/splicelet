@@ -310,6 +310,18 @@ Index inspect(const std::string& path, Cancel cancelled, Progress progress) {
         const auto tb = rational(result.videoTimeBase);
         if(lastVideoDuration<=0&&result.pts.size()>1)lastVideoDuration=result.pts.back()-result.pts[result.pts.size()-2];
         result.videoEndPts=result.pts.back()+std::max<int64_t>(1,lastVideoDuration);
+        for (unsigned i = 0; i < input.ctx->nb_chapters; ++i) {
+            if (cancelled()) throw std::runtime_error("Import cancelled.");
+            const auto* chapter = input.ctx->chapters[i];
+            const auto base = chapter->time_base;
+            if (base.num <= 0 || base.den <= 0 || chapter->start == AV_NOPTS_VALUE ||
+                av_compare_ts(chapter->start, base, result.videoOrigin, tb) <= 0 ||
+                av_compare_ts(chapter->start, base, result.videoEndPts, tb) >= 0) continue;
+            const auto* title = av_dict_get(chapter->metadata, "title", nullptr, 0);
+            const double position = double(chapter->start) * base.num / base.den - result.origin;
+            result.chapters.push_back({position, title ? title->value : ""});
+        }
+        std::ranges::stable_sort(result.chapters, {}, &Chapter::position);
         if (end <= seconds(result.pts.back(), tb)) {
             if (lastVideoDuration <= 0 && result.pts.size() > 1)
                 lastVideoDuration = result.pts.back() - result.pts[result.pts.size() - 2];

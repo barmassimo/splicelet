@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Add green manual markers shared across copies of a video source. Use M
+  or the clip menu to add them. Move, rename and delete them on the ruler
+  with Undo, Redo and project persistence.
+
+- Show embedded chapter markers on the timeline ruler with source and edited
+  times on hover. Click a marker to seek to its exact timeline time.
+  Existing source indexes rebuild once on next use.
+
 ## 2.0.0 - 2026-12-06
 
 - Start independent C++ releases. The C++ project's `VERSION` file is the

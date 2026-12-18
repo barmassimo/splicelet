@@ -129,9 +129,22 @@ It exercises **Edit > Split**, boundary shortcuts, ruler snapping and Alt bypass
 with linked and independent lanes, time entry and focus, wheel zoom and pan,
 Follow, Fit, the scrollbar, rectangle selection from the ruler, gaps and
 empty timeline space, clip and gap clicks, selected length and edge scrolling
-in the QML window. The output folder holds
+in the QML window. With internal video chapters it also checks marker
+alignment, exact click positions, duplication, undo and split, and captures
+hover in `chapter.png` and `chapter-copy.png`.
+The output folder holds
 an isolated cache and timeline screenshots, including fractional playhead
 positions at two zoom levels.
+
+Check manual marker creation, shared edits, seeking, history, save/reopen
+and trim restoration with a short local video. Inspect `markers.png` in the
+new output directory.
+
+```powershell
+. .\scripts\runtime.ps1
+$markerOutput = Join-Path $SpliceletRoot ('artifacts/marker-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& .\artifacts\build\Release\splicelet.exe --marker-smoke --muted --output $markerOutput '<local video>' | Write-Output
+```
 
 Run the focused timeline visuals smoke with a short local video with audible audio:
 

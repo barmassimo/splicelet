@@ -43,7 +43,10 @@ Item {
     property var moveItems: []
     property real moveAnchor: 0
     property real moveDelta: 0
-    readonly property bool gestureActive: moveIndex >= 0 || trimIndex >= 0
+    property int draggingMarker: -1
+    property real markerDelta: 0
+    readonly property bool markerPopupOpen: markerDialog.visible || markerMenu.visible || addMenu.visible
+    readonly property bool gestureActive: moveIndex >= 0 || trimIndex >= 0 || draggingMarker >= 0
     readonly property bool clipDragging: moveIndex >= 0 && edgeDrag !== null
     readonly property bool copyingClip: clipDragging && Boolean(edgeDragModifiers & Qt.ControlModifier)
     signal editingRequested()
@@ -313,6 +316,170 @@ Item {
             target = snappedTrimPosition(target, secondsPerPixel, false)
         preview.seek(target)
     }
+    Repeater {
+        id: chapterMarkers
+        model: root.preview.chapterMarkers
+        function timeAt(point) {
+            let nearest = -1
+            let distance = Infinity
+            for (let i = 0; i < count; ++i) {
+                const marker = itemAt(i)
+                if (!marker || !marker.visible || point.y < marker.y || point.y >= marker.y + marker.height)
+                    continue
+                const dx = Math.abs(point.x - marker.x - marker.width / 2)
+                if (dx <= marker.width / 2 && dx < distance) {
+                    nearest = marker.modelData.time
+                    distance = dx
+                }
+            }
+            return nearest
+        }
+        delegate: MarkerItem {}
+    }
+    component MarkerItem: Item {
+            required property var modelData
+            required property int index
+            property bool manual: false
+            objectName: (manual ? "manualMarker_" : "chapterMarker_") + index
+            readonly property real time: modelData.time + (manual && root.draggingMarker === modelData.marker ? root.markerDelta : 0)
+            x: root.xAt(time) - width / 2
+            y: 20
+            width: 14
+            height: 16
+            z: manual ? 7 : 1
+            visible: x + width / 2 >= 0 && x + width / 2 <= root.width
+            Text {
+                anchors.centerIn: parent
+                text: "▼"
+                font.pixelSize: 14
+                color: manual ? "#42dc89" : "#ffbd4a"
+                style: Text.Outline
+                styleColor: manual ? "#094b32" : "#533500"
+            }
+            HoverHandler { id: markerHover }
+            ToolTip {
+                id: chapterTip
+                delay: 300
+                visible: markerHover.hovered && !root.timelinePress && !root.gestureActive && !root.markerPopupOpen
+                text: {
+                    const time = root.preview.formatTime(modelData.time)
+                    const source = root.preview.formatTime(modelData.sourceTime)
+                    const title = modelData.title || "Chapter"
+                    return title + "\n" + (time === source ? time : "Timeline: " + time + "\nSource: " + source)
+                }
+                contentItem: Label {
+                    text: chapterTip.text
+                    textFormat: Text.PlainText
+                    color: chapterTip.palette.toolTipText
+                }
+            }
+    }
+    Menu {
+        id: addMenu
+        property int clipIndex
+        property real time
+        MenuItem {
+            objectName: "addMarkerItem"
+            text: "Add Marker"
+            onTriggered: root.preview.addMarker(addMenu.time, addMenu.clipIndex)
+        }
+    }
+    Menu {
+        id: markerMenu
+        property var marker
+        MenuItem {
+            objectName: "renameMarkerItem"
+            text: "Rename Marker…"
+            onTriggered: markerDialog.rename(markerMenu.marker)
+        }
+        MenuItem {
+            objectName: "deleteMarkerItem"
+            text: "Delete Marker"
+            onTriggered: root.preview.deleteMarker(markerMenu.marker.marker)
+        }
+    }
+    Dialog {
+        id: markerDialog
+        title: "Rename Marker"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(360, parent.width - 32)
+        property int markerIndex
+        function rename(data) {
+            markerIndex = data.marker
+            markerName.text = data.title
+            open()
+        }
+        onOpened: { markerName.forceActiveFocus(); markerName.selectAll() }
+        onAccepted: root.preview.renameMarker(markerIndex, markerName.text)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: TextField {
+            id: markerName
+            objectName: "markerName"
+            maximumLength: 120
+            placeholderText: "Marker name"
+            onAccepted: if (text.trim()) markerDialog.accept()
+            onTextChanged: markerDialog.standardButton(Dialog.Ok).enabled = text.trim().length > 0
+        }
+    }
+    Repeater {
+        model: root.preview.manualMarkers
+        delegate: MarkerItem {
+            id: manualItem
+            manual: true
+            MouseArea {
+                id: markerMouse
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                enabled: !root.preview.importing
+                preventStealing: true
+                cursorShape: Qt.PointingHandCursor
+                property real pressX
+                property real offset
+                function updateDrag(x, modifiers) {
+                    if (root.draggingMarker < 0 && Math.abs(x - pressX) < 4) return
+                    const data = manualItem.modelData
+                    root.draggingMarker = data.marker
+                    root.trackDrag(markerMouse, x, modifiers)
+                    const target = Math.max(data.start, Math.min(data.end - 1e-9, root.timeAt(x - offset)))
+                    root.markerDelta = target - data.time
+                }
+                function finish() {
+                    root.stopDrag()
+                    root.draggingMarker = -1
+                    root.markerDelta = 0
+                }
+                onPressed: function(mouse) {
+                    root.editingRequested()
+                    root.followEnabled = false
+                    pressX = mapToItem(root, mouse.x, mouse.y).x
+                    offset = pressX - root.xAt(manualItem.modelData.time)
+                }
+                onPositionChanged: function(mouse) {
+                    if (pressedButtons & Qt.LeftButton)
+                        updateDrag(mapToItem(root, mouse.x, mouse.y).x, mouse.modifiers)
+                }
+                onCanceled: finish()
+                onReleased: function(mouse) {
+                    const data = manualItem.modelData
+                    if (mouse.button === Qt.RightButton) {
+                        markerMenu.marker = data
+                        markerMenu.popup()
+                    } else if (root.draggingMarker >= 0) {
+                        const delta = root.markerDelta
+                        finish()
+                        root.preview.moveMarker(data.marker, delta)
+                    } else {
+                        root.preview.seekChapter(data.time)
+                    }
+                }
+                onDoubleClicked: function(mouse) {
+                    if (mouse.button === Qt.LeftButton) markerDialog.rename(manualItem.modelData)
+                }
+            }
+        }
+    }
     component TimelinePointerArea: MouseArea {
         id: pointer
         preventStealing: true
@@ -403,7 +570,10 @@ Item {
             const point = mapToItem(root, mouse.x, mouse.y)
             if (selecting)
                 endY = Math.max(0, Math.min(root.height, point.y))
-            if (selecting || startedOnRuler)
+            const chapter = startedOnRuler && !gesture ? chapterMarkers.timeAt(origin) : -1
+            if (chapter >= 0)
+                root.preview.seekChapter(chapter)
+            else if (selecting || startedOnRuler)
                 updateDrag(point.x, mouse.modifiers)
             selecting = false
             root.stopDrag()
@@ -660,6 +830,17 @@ Item {
                                 elide: Text.ElideRight
                                 font.pixelSize: 10
                             }
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        enabled: !root.preview.importing && (lane.index === 0 || root.preview.lanesLinked)
+                        onClicked: function(mouse) {
+                            root.editingRequested()
+                            addMenu.clipIndex = timelineClip.index
+                            addMenu.time = root.timeAt(mapToItem(root, mouse.x, mouse.y).x)
+                            addMenu.popup()
                         }
                     }
                     MouseArea {

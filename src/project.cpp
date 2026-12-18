@@ -190,6 +190,12 @@ Document read(const QString& path) {
     if (lane != "video" && lane != "audio") invalid();
     state.active = lane == "video" ? edit::Lane::Video : edit::Lane::Audio;
     state.clips = decodeList(timeline["video"],decodeClip);
+    if (timeline.contains("markers")) state.markers = decodeList(timeline["markers"],[](const QJsonValue& value) {
+        const auto item = object(value);
+        const auto title = item["title"].toString();
+        if (!item["position"].isDouble() || title.trimmed().isEmpty() || !validClipName(title)) invalid();
+        return edit::Marker{size_t(unsignedInteger(item["source"])),item["position"].toDouble(),title.toStdString()};
+    });
     if (timeline.contains("audio")) state.audioClips = decodeList(timeline["audio"],decodeClip);
     if (document.sources.empty()) invalid();
     return document;
@@ -200,6 +206,10 @@ void write(const QString& path, const Document& document) {
     QJsonObject timeline{{"extent",encodeTime(state.extent)}, {"nextId",QString::number(qulonglong(state.nextId))},
         {"activeLane",state.active == edit::Lane::Video ? "video" : "audio"}, {"video",encodeList(state.clips,encodeClip)}};
     if (state.audioClips) timeline["audio"] = encodeList(*state.audioClips,encodeClip);
+    if (!state.markers.empty()) timeline["markers"] = encodeList(state.markers,[](const edit::Marker& marker) {
+        return QJsonObject{{"source",QString::number(qulonglong(marker.source))},
+            {"position",marker.position},{"title",QString::fromStdString(marker.title)}};
+    });
     const QJsonObject root{{"format","splicelet-cpp"}, {"version",1}, {"timeline",timeline},
         {"waveformGain",document.waveformGain},
         {"volume",document.volume},

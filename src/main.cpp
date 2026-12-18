@@ -462,6 +462,87 @@ void visualsSmoke(Preview& preview, QQuickWindow* window, const QString& file, c
     require(preview.waveformColumns(0, middle, preview.duration(), 40) == right,
             "A joined clip lost its source waveform mapping.");
 }
+void markerSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
+    const auto require = [](bool ok, const char* message) {
+        if (!ok) throw std::runtime_error(message);
+    };
+    const auto ready = [&] {
+        QElapsedTimer timer;
+        timer.start();
+        while (preview.busy() && timer.elapsed() < 15000) QTest::qWait(20);
+        require(!preview.busy(), "Marker preview timed out.");
+        QTest::qWait(100);
+    };
+    const auto center = [&](const char* name) {
+        auto* item = findVisual(window->contentItem(),name);
+        if (!item || !item->isVisible()) throw std::runtime_error(std::string("Missing marker control: ") + name);
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    const auto menu = [&](QPoint point, const char* command) {
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,point);
+        QTest::qWait(200);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center(command));
+        QTest::qWait(200);
+    };
+    preview.open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    ready();
+    const auto duration = preview.duration();
+    const auto chapters = preview.chapterMarkers();
+    menu(center("clip_0_0"),"addMarkerItem");
+    require(preview.manualMarkers().size() == 1 && preview.dirty(), "Add Marker failed.");
+    preview.seek(duration / 4);
+    ready();
+    QTest::keyClick(window,Qt::Key_M);
+    require(preview.manualMarkers().size() == 2, "Marker shortcut failed.");
+    preview.undo();
+    ready();
+    preview.duplicateClipAt(0,duration,0);
+    ready();
+    require(preview.manualMarkers().size() == 2, "Marker missing on copy.");
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,center("manualMarker_1"));
+    ready();
+    center("markerName");
+    QTest::keyClick(window,Qt::Key_M);
+    QTest::keyClick(window,Qt::Key_Return);
+    ready();
+    const auto before = preview.manualMarkers();
+    require(before.size() == 2 && before.front().toMap()["title"] == "m" &&
+            before.back().toMap()["title"] == "m", "Shared marker rename failed.");
+    const auto from = center("manualMarker_1"), to = from + QPoint(60,0);
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+    QTest::mouseMove(window,to);
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
+    ready();
+    const auto moved = preview.manualMarkers();
+    require(moved.size() == 2 && moved.front().toMap()["sourceTime"] == moved.back().toMap()["sourceTime"] &&
+            moved.front().toMap()["time"].toDouble() > before.front().toMap()["time"].toDouble(), "Shared drag failed.");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center("manualMarker_1"));
+    ready();
+    require(preview.position() == moved.back().toMap()["time"].toDouble(), "Marker seek failed.");
+    QTest::mouseMove(window,center("manualMarker_1"));
+    QTest::qWait(500);
+    require(window->grabWindow().save(folder+"/markers.png"), "Could not capture markers.");
+    const auto url = QUrl::fromLocalFile(folder+"/markers.splicelet");
+    require(preview.saveProject(url) && !preview.dirty(), "Marker save failed.");
+    menu(center("manualMarker_0"),"deleteMarkerItem");
+    require(preview.manualMarkers().isEmpty() && preview.dirty(), "Shared delete failed.");
+    preview.undo();
+    ready();
+    require(preview.manualMarkers() == moved && !preview.dirty(), "Marker Undo failed.");
+    preview.redo();
+    ready();
+    require(preview.manualMarkers().isEmpty(), "Marker Redo failed.");
+    preview.openProject(url);
+    ready();
+    require(preview.manualMarkers() == moved && preview.chapterMarkers().size() == chapters.size()*2,
+            "Reopening changed markers.");
+    preview.trimClip(0,true,duration*.8);
+    ready();
+    require(preview.manualMarkers().size() == 1, "Trim did not hide the marker.");
+    preview.trimClip(0,true,0);
+    ready();
+    require(preview.manualMarkers() == moved, "Extending did not restore the marker.");
+}
 void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file, const QString& folder) {
     const auto require = [](bool condition, const char* message) {
         if (!condition) throw std::runtime_error(message);
@@ -488,6 +569,53 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     const auto point = [timeline](double fraction, double y) {
         return timeline->mapToScene({timeline->width() * fraction, y}).toPoint();
     };
+    const auto markers = preview.chapterMarkers();
+    if (!markers.isEmpty()) {
+        const auto path = QFileInfo(file).canonicalFilePath();
+        const auto identity = project::sourceIdentity(path);
+        require(identity.has_value(), "Cannot identify chapter fixture.");
+        const auto cached = project::readCachedIndex(folder + "/source-index", path, *identity, [] { return false; });
+        require(cached && cached->chapters.size() == size_t(markers.size()), "Chapter cache mismatch.");
+        for (qsizetype i = 0; i < markers.size(); ++i) {
+            const auto marker = markers[i].toMap();
+            require(near(marker["time"].toDouble(), cached->chapters[i].position) &&
+                    marker["title"].toString() == QString::fromStdString(cached->chapters[i].title),
+                    "Cached chapter differs from the original marker.");
+        }
+        auto* marker = item("chapterMarker_0");
+        const auto center = marker->mapToScene(marker->boundingRect().center()).toPoint();
+        require(std::abs(center.x() - point(markers.front().toMap()["time"].toDouble()/duration, 28).x()) <= 1,
+                "Chapter marker is not aligned with the ruler.");
+        QTest::mouseMove(window, center);
+        QTest::qWait(550);
+        require(window->grabWindow().save(folder + "/chapter.png"), "Could not capture chapter tooltip.");
+        const auto clickMarker = [&](QPoint target, double expected) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, target);
+            ready();
+            require(preview.position() == expected, "Chapter click did not seek to its exact timestamp.");
+        };
+        clickMarker(center + QPoint(2, -2), markers.front().toMap()["time"].toDouble());
+        preview.duplicateClipAt(0, duration, 0);
+        ready();
+        const auto copies = preview.chapterMarkers();
+        require(copies.size() == 2 * markers.size(), "Chapter markers did not follow the copy.");
+        for (qsizetype i = 0; i < markers.size(); ++i) {
+            const auto original = markers[i].toMap(), copy = copies[i + markers.size()].toMap();
+            require(original["title"] == copy["title"] && original["sourceTime"] == copy["sourceTime"] &&
+                    near(copy["time"].toDouble(), original["time"].toDouble() + duration),
+                    "Incorrect chapter time on a copied clip.");
+        }
+        const auto copyName = QString("chapterMarker_%1").arg(markers.size()).toUtf8();
+        auto* copiedMarker = item(copyName.constData());
+        QTest::mouseMove(window, copiedMarker->mapToScene(copiedMarker->boundingRect().center()).toPoint());
+        QTest::qWait(550);
+        require(window->grabWindow().save(folder + "/chapter-copy.png"), "Could not capture copied chapter.");
+        clickMarker(copiedMarker->mapToScene(copiedMarker->boundingRect().center()).toPoint(),
+                    copies[markers.size()].toMap()["time"].toDouble());
+        preview.undo();
+        ready();
+        require(preview.chapterMarkers() == markers, "Undo did not restore chapter markers.");
+    }
     const auto dragBox = [&](QPoint start, QPoint end, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
                              bool capture = false) {
         QTest::mousePress(window, Qt::LeftButton, modifiers, start);
@@ -517,6 +645,7 @@ void navigationSmoke(Preview& preview, QQuickWindow* window, const QString& file
     ready();
     const auto splitPosition = preview.selectionRange().value("start").toDouble();
     require(splitPosition > 0 && splitPosition < duration, "The fixture did not split.");
+    require(preview.chapterMarkers() == markers, "Split lost or duplicated a chapter marker.");
     const auto checkSeekSnap = [&] {
         const auto boundaryFraction = splitPosition / duration;
         const auto inside = point(boundaryFraction - 4 / timeline->width(), 10);
@@ -1014,6 +1143,7 @@ int main(int argc, char** argv) {
         parser.addOption({"sources-smoke","Exercise the Sources library with three local media files."});
         parser.addOption({"project-smoke","Exercise native projects and prompts with three local media files."});
         parser.addOption({"navigation-smoke","Exercise timeline navigation and selection with one local video."});
+        parser.addOption({"marker-smoke","Check shared manual markers with one local video."});
         parser.addOption({"visuals-smoke","Check timeline previews, waveform zoom, and cache reuse."});
         parser.addOption({"playback-controls-smoke","Check listening settings, full screen and shortcut help."});
         parser.process(app);
@@ -1024,7 +1154,7 @@ int main(int argc, char** argv) {
         const auto files = parser.positionalArguments();
         const auto projectOutput = QFileInfo(parser.value("output")).absoluteFilePath();
         const bool isolated = parser.isSet("project-smoke") || parser.isSet("navigation-smoke") ||
-            parser.isSet("visuals-smoke") || parser.isSet("playback-controls-smoke");
+            parser.isSet("visuals-smoke") || parser.isSet("playback-controls-smoke") || parser.isSet("marker-smoke");
         if (isolated) {
             if (parser.value("output").isEmpty() || QFileInfo::exists(projectOutput) || !QDir().mkpath(projectOutput))
                 throw std::runtime_error("Smoke requires a new --output directory.");
@@ -1054,6 +1184,13 @@ int main(int argc, char** argv) {
             QTest::qWait(150);
             visualsSmoke(preview,window,files.front(),projectOutput);
             std::cout << "Timeline visuals smoke passed.\n";
+            return 0;
+        }
+        if (parser.isSet("marker-smoke")) {
+            if (files.size() != 1) throw std::runtime_error("Marker smoke requires one local video.");
+            QTest::qWait(150);
+            markerSmoke(preview,window,files.front(),projectOutput);
+            std::cout << "Marker smoke passed.\n";
             return 0;
         }
         if (parser.isSet("navigation-smoke")) {

@@ -71,6 +71,9 @@ Model::Model(double fps, std::vector<std::vector<Time>> grids, std::vector<size_
     if (visible.size() != sourceOrder_.size()) invalid();
     for (auto source : visible)
         if (source >= grids_.size() || grids_[source].size() < 2) invalid();
+    for (const auto& marker : state_.markers)
+        if (!visible.contains(marker.source) || !std::isfinite(marker.position) ||
+            marker.position < 0 || marker.position >= sourceDuration(marker.source).seconds()) invalid();
     std::set<uint64_t> ids;
     const auto validateClip = [&](const auto& visit, const Clip& clip) -> void {
         if (clip.start < Time{} || clip.id >= state_.nextId || !ids.insert(clip.id).second) invalid();
@@ -433,6 +436,24 @@ bool Model::rename(uint64_t id, std::string name) {
         return true;
     }
     return false;
+}
+bool Model::setMarker(size_t index, std::optional<Marker> marker) {
+    auto& markers = state_.markers;
+    if (index > markers.size() || (!marker && index == markers.size())) return false;
+    if (marker) {
+        if (marker->source >= grids_.size() || grids_[marker->source].empty() ||
+            !std::isfinite(marker->position) || marker->position < 0 ||
+            marker->position >= sourceDuration(marker->source).seconds()) return false;
+        if (index < markers.size() && markers[index] == *marker) return false;
+        for (size_t i = 0; i < markers.size(); ++i)
+            if (i != index && markers[i].source == marker->source &&
+                std::abs(markers[i].position - marker->position) < 1e-9) return false;
+    }
+    remember();
+    if (!marker) markers.erase(markers.begin() + index);
+    else if (index == markers.size()) markers.push_back(std::move(*marker));
+    else markers[index] = std::move(*marker);
+    return true;
 }
 void Model::remember() { undo_.push_back(state_); redo_.clear(); }
 void Model::select(size_t index,bool toggle,bool extend,Lane lane) {
@@ -819,7 +840,7 @@ bool Model::redo() { return restoreHistory(redo_,undo_,true); }
 bool Model::dirty() const {
     return state_.clips != initial_.clips || state_.audioClips != initial_.audioClips
         || !(state_.extent == initial_.extent)
-        || sourceOrder_ != savedSourceOrder_;
+        || state_.markers != initial_.markers || sourceOrder_ != savedSourceOrder_;
 }
 void Model::markSaved() {
     auto order = sourceOrder_;
