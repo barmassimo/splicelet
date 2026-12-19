@@ -77,6 +77,7 @@ class Preview final : public QObject {
     Q_PROPERTY(QString frameLabel READ frameLabel NOTIFY frameLabelChanged)
     Q_PROPERTY(QString sourceName READ sourceName NOTIFY sourcesChanged)
     Q_PROPERTY(QVariantList importedSources READ importedSources NOTIFY sourcesChanged)
+    Q_PROPERTY(QVariantList pendingSources READ pendingSources NOTIFY pendingSourcesChanged)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(bool statusError READ statusError NOTIFY changed)
     Q_PROPERTY(QString audioStatus READ audioStatus NOTIFY changed)
@@ -143,6 +144,7 @@ public:
     QString frameLabel() const;
     QString sourceName() const;
     QVariantList importedSources() const;
+    QVariantList pendingSources() const;
     QString status() const { return status_; }
     bool statusError() const { return statusError_; }
     QString audioStatus() const { return audioStatus_; }
@@ -203,6 +205,7 @@ Q_SIGNALS:
     void exportChanged();
     void exportOverwriteRequested(const QString& path);
     void sourcesChanged();
+    void pendingSourcesChanged();
     void waveformGainChanged();
     void listeningChanged();
     void loopChanged();

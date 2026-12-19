@@ -141,6 +141,14 @@ const std::shared_ptr<const media::Index>& Preview::primarySource() const {
 QString Preview::sourceName() const {
     return loaded() ? QFileInfo(QString::fromStdString(primarySource()->path)).fileName() : "No source";
 }
+QVariantList Preview::pendingSources() const {
+    QVariantList rows;
+    if (!importPath_.isEmpty())
+        rows.append(QVariantMap{{"name",QFileInfo(importPath_).fileName()},{"active",true}});
+    for (const auto& path : importQueue_)
+        rows.append(QVariantMap{{"name",QFileInfo(path).fileName()},{"active",false}});
+    return rows;
+}
 QVariantList Preview::importedSources() const {
     QVariantList result;
     if (!timeline_) return result;
@@ -254,6 +262,7 @@ void Preview::importUrls(const QList<QUrl>& urls) {
         importQueue_.push_back(path);
     }
     if (!importing_) finishImport("Source is already imported.");
+    else Q_EMIT pendingSourcesChanged();
 }
 bool Preview::startNextImport() {
     if (importQueue_.empty()) return false;
@@ -272,6 +281,7 @@ void Preview::finishImport(const QString& message) {
         setStatus(importErrors_.isEmpty() ? message : importErrors_.join(" | "),!importErrors_.isEmpty());
         importErrors_.clear();
     }
+    Q_EMIT pendingSourcesChanged();
     Q_EMIT changed();
 }
 void Preview::cancelImport() {
@@ -281,6 +291,7 @@ void Preview::cancelImport() {
     importQueue_.clear(); importPath_.clear(); importErrors_.clear();
     setStatus(openingProject_ ? "Project opening cancelled." : "Import cancelled.");
     importing_ = false; openingProject_ = false; progress_ = 0;
+    Q_EMIT pendingSourcesChanged();
     condition_.notify_all(); Q_EMIT changed();
 }
 QString Preview::projectName() const {

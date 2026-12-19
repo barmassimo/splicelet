@@ -10,7 +10,8 @@ listening controls wrap below the transport.
 
 Use **Ctrl+I**, **File > Import sources…**, the **Sources > Import** button, or
 drop local media onto the workspace. Import indexes files in selection or drop
-order. The first source is placed automatically; later sources enter the
+order. Placeholder rows show the file names, with a progress bar for the
+current file and **Queued** for the others. The first source is placed automatically; later sources enter the
 library. A file drop imports the sources and opens **Sources**. It does not place
 clips at the drop position. **Cancel import** stops the current file and clears
 the remaining queue. Completed imports stay in the project. A failed file
@@ -22,8 +23,9 @@ button or double-click appends the source. You can place the same source more
 than once. Placement adds a clip to both lanes in one Undo step, including in
 Unlinked mode, and requires free space or a valid partial overlap on both lanes.
 
-Drag a row onto another row to reorder the library independently of the
-timeline. Use the row's trash button to remove an unused source from the
+Drag a row to reorder the library independently of the timeline. Point at the
+upper or lower half of a row to insert before or after it. The line shows
+the final position. Use the row's trash button to remove an unused source from the
 project. Any clip or retained trim range on either lane blocks removal.
 Undo restores the source to the library. If the file is missing or changed,
 Undo reports the problem and keeps the entry available to retry.

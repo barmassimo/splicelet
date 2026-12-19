@@ -37,7 +37,12 @@ ColumnLayout {
         id: list
         Layout.fillWidth: true
         Layout.fillHeight: true
-        model: panel.preview.importedSources
+        readonly property int readyCount: panel.preview.importedSources.length
+        model: Array.from(panel.preview.importedSources).concat(Array.from(panel.preview.pendingSources))
+        onModelChanged: Qt.callLater(function() {
+            if (list.readyCount < list.count)
+                list.positionViewAtIndex(list.readyCount, ListView.Contain)
+        })
         clip: true
         spacing: 6
         ScrollBar.vertical: ScrollBar {
@@ -48,40 +53,84 @@ ColumnLayout {
         delegate: Rectangle {
             id: row
             required property var modelData
-            readonly property int sourceIndex: modelData.index
+            required property int index
+            readonly property bool pending: modelData.index === undefined
+            readonly property int sourceIndex: pending ? -1 : modelData.index
             property bool bypassSnap: false
-            objectName: "sourceEntry" + sourceIndex
+            objectName: pending ? "pendingSource" + index : "sourceEntry" + sourceIndex
             width: list.width - (scrollbar.visible ? scrollbar.width : 0)
             height: 66
             radius: 8
-            border.color: reorder.containsDrag ? panel.theme.accent : panel.theme.border
-            color: reorder.containsDrag ? panel.theme.selected : sourceMouse.containsMouse ? panel.theme.hover : panel.theme.clip
+            border.color: panel.theme.border
+            color: sourceMouse.containsMouse ? panel.theme.hover : panel.theme.clip
 
             DropArea {
                 id: reorder
                 anchors.fill: parent
+                anchors.topMargin: -list.spacing / 2
+                anchors.bottomMargin: -list.spacing / 2
                 keys: ["splicelet-source"]
+                function slotAt(y) {
+                    return row.index + (y < height / 2 ? 0 : 1)
+                }
+                Rectangle {
+                    readonly property int slot: reorder.slotAt(reorder.drag.y)
+                    visible: reorder.containsDrag
+                    width: parent.width
+                    height: 3
+                    radius: 1.5
+                    color: panel.theme.accent
+                    y: slot === 0 ? list.spacing / 2
+                       : slot === list.count ? parent.height - list.spacing / 2 - height
+                       : (slot === row.index ? 0 : parent.height) - height / 2
+                }
                 onDropped: function(drop) {
-                    if (!drop.source || drop.source.sourceIndex === row.sourceIndex)
+                    if (!drop.source)
                         return
-                    Qt.callLater(panel.preview.moveSource, drop.source.sourceIndex, row.sourceIndex)
+                    const slot = slotAt(drop.y)
+                    // Removing the dragged row shifts all later slots up by one.
+                    const target = slot > drop.source.index ? slot - 1 : slot
+                    if (target !== drop.source.index)
+                        Qt.callLater(panel.preview.moveSource, drop.source.sourceIndex, list.model[target].index)
                     drop.accept()
                 }
             }
             Column {
                 anchors.left: parent.left
-                anchors.right: buttons.left
+                anchors.right: row.pending ? parent.right : buttons.left
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 8
                 anchors.rightMargin: 4
                 Label { width: parent.width; text: row.modelData.name; elide: Text.ElideMiddle; color: panel.theme.text; font.weight: Font.DemiBold; font.pixelSize: 12 }
-                Label { text: row.modelData.detail; color: panel.theme.muted; font.pixelSize: 11 }
-                Label { text: row.modelData.kind + " · " + row.modelData.durationText; color: panel.theme.muted; font.pixelSize: 11 }
+                Label {
+                    text: row.pending ? (row.modelData.active ? "Indexing…" : "Queued") : row.modelData.detail
+                    color: panel.theme.muted
+                    font.pixelSize: 11
+                }
+                Label {
+                    visible: !row.pending
+                    text: row.pending ? "" : row.modelData.kind + " · " + row.modelData.durationText
+                    color: panel.theme.muted
+                    font.pixelSize: 11
+                }
+                Rectangle {
+                    visible: row.pending
+                    width: parent.width - 6
+                    height: 6
+                    radius: 3
+                    color: panel.theme.border
+                    Rectangle {
+                        width: parent.width * (row.modelData.active ? panel.preview.progress : 0)
+                        height: parent.height
+                        radius: parent.radius
+                        color: panel.theme.accent
+                    }
+                }
             }
             MouseArea {
                 id: sourceMouse
                 anchors.fill: parent
-                enabled: !panel.preview.importing && !panel.preview.exporting
+                enabled: !row.pending && !panel.preview.importing && !panel.preview.exporting
                 hoverEnabled: true
                 preventStealing: true
                 property bool dragging: false
@@ -105,12 +154,13 @@ ColumnLayout {
                 }
                 onCanceled: dragging = false
                 onDoubleClicked: panel.preview.appendSource(row.sourceIndex)
-                ToolTip.text: row.modelData.path
+                ToolTip.text: row.pending ? "" : row.modelData.path
                 ToolTip.visible: containsMouse && !pressed
                 ToolTip.delay: 500
             }
             Column {
                 id: buttons
+                visible: !row.pending
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.rightMargin: 4

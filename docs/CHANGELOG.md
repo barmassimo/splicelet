@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Sources shows placeholder rows for files being indexed or queued for import.
+- A line shows where a dragged source will land in the library.
+
 ## 2.1.0 - 2026-12-18
 
 ### Added

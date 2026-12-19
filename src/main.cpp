@@ -1278,6 +1278,7 @@ int main(int argc, char** argv) {
                         QTest::keyClick(window,Qt::Key_Space); phaseTime.restart(); ++phase;
                     } else if (phase==8 && !preview.busy() && phaseTime.elapsed()>600) {
                         if (!preview.playing()) throw std::runtime_error("Play shortcut failed.");
+                        if (parser.isSet("sources-smoke")) window->resize(1120,790);
                         QTest::keyClick(window,Qt::Key_Space); phaseTime.restart(); ++phase;
                     } else if (phase==9 && !preview.busy() && phaseTime.elapsed()>100) {
                         if (preview.playing()) throw std::runtime_error("Pause shortcut failed.");
@@ -1287,7 +1288,6 @@ int main(int argc, char** argv) {
                         if (!preview.loaded()) throw std::runtime_error("Failed import discarded the source.");
                         if (parser.isSet("sources-smoke")) {
                             if (files.size()!=3) throw std::runtime_error("Sources smoke requires three files.");
-                            window->resize(1120,790);
                             previous = preview.duration();
                             const auto second = QUrl::fromLocalFile(QFileInfo(files[1]).absoluteFilePath());
                             const auto third = QUrl::fromLocalFile(QDir(folder).absoluteFilePath("restore-fixture.mkv"));
@@ -1296,8 +1296,10 @@ int main(int argc, char** argv) {
                                 throw std::runtime_error("Cannot prepare the source restore fixture.");
                             save(invalid.toLocalFile(),"Invalid media for the Sources smoke.");
                             preview.importUrls({second,third});
+                            if (preview.pendingSources().size()!=2 || !preview.pendingSources().front().toMap().value("active").toBool())
+                                throw std::runtime_error("Missing pending sources.");
                             preview.cancelImport();
-                            if (preview.importing() || preview.clips().size()!=1)
+                            if (preview.importing() || !preview.pendingSources().isEmpty() || preview.clips().size()!=1)
                                 throw std::runtime_error("Cancelling a batch did not preserve the timeline.");
                             auto* timeline = findVisual(window->contentItem(),"editTimeline");
                             if (!timeline) throw std::runtime_error("Timeline is missing.");
@@ -1309,6 +1311,7 @@ int main(int argc, char** argv) {
                             QDropEvent drop(point,Qt::CopyAction,&mediaFiles,Qt::LeftButton,Qt::NoModifier);
                             QCoreApplication::sendEvent(window,&drop);
                             if (!drop.isAccepted()) throw std::runtime_error("Timeline did not accept the external file drop.");
+                            window->grabWindow().save(folder+"/sources-pending.png");
                             phase = 60;
                         } else if (parser.isSet("crossfade-smoke") || parser.isSet("join-smoke")) {
                             if (files.size()!=2) throw std::runtime_error("Crossfade and join smoke require two files.");
@@ -1336,6 +1339,10 @@ int main(int argc, char** argv) {
                         };
                         auto drag = [&](QPoint from,QPoint to) {
                             QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+                            if (phase==60) {
+                                QTest::mouseMove(window,point("sourceEntry0",.5,.75));
+                                window->grabWindow().save(folder+"/sources-insertion.png");
+                            }
                             QTest::mouseMove(window,to);
                             QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
                         };
@@ -1350,7 +1357,7 @@ int main(int argc, char** argv) {
                             click("removeSource0");
                             if (preview.importedSources().size()!=3)
                                 throw std::runtime_error("Removing a used source succeeded.");
-                            drag(point("sourceEntry2"),point("sourceEntry0"));
+                            drag(point("sourceEntry2"),point("sourceEntry0",.5,.25));
                             ++phase;
                         } else if (phase==61) {
                             if (catalog.front().toMap().value("index").toInt()!=2 || preview.duration()!=previous)
