@@ -262,6 +262,14 @@ ApplicationWindow {
         }
     }
     Action {
+        id: newProjectAction
+        text: "New project"; shortcut: "Ctrl+N"; enabled: root.canOpenProject
+        onTriggered: root.requestProjectAction(function() {
+            preview.newProject()
+            sideTabs.setCurrentIndex(0)
+        }, false)
+    }
+    Action {
         id: openProjectAction
         text: "Open project…"; shortcut: "Ctrl+O"; enabled: root.canOpenProject
         onTriggered: root.requestProjectAction(function() { projectPicker.open() }, false)
@@ -325,6 +333,7 @@ ApplicationWindow {
         visible: !root.fullScreen
         Menu {
             title: "File"
+            MenuItem { action: newProjectAction }
             MenuItem { action: openProjectAction }
             Menu {
                 id: recentMenu
@@ -1097,7 +1106,7 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         { title: "Files and projects", entries: [
-                            ["Ctrl+O", "Open project"], ["Ctrl+S", "Save project"],
+                            ["Ctrl+N", "New project"], ["Ctrl+O", "Open project"], ["Ctrl+S", "Save project"],
                             ["Ctrl+Shift+S", "Save project as"], ["Ctrl+I", "Import sources"], ["Ctrl+E", "Export video"]
                         ] },
                         { title: "Playback and navigation", entries: [

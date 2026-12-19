@@ -872,6 +872,7 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
         QTest::mouseClick(window,Qt::LeftButton,modifiers,point);
     };
     const double originalDuration = preview.duration();
+    click("propertiesTab");
     click("clipNameField");
     QTest::keyClick(window,Qt::Key_A);
     QTest::keyClick(window,Qt::Key_D);
@@ -1044,6 +1045,33 @@ void projectSmoke(Preview& preview, QQuickWindow* window, const QStringList& fil
     require(QFile::rename(second,second+".moved"),"Cannot move smoke media.");
     verifyRejected(first,"Source is missing or has changed");
     require(QFile::rename(second+".moved",second),"Cannot restore smoke media.");
+    const auto newProject = [&] { QTest::keyClick(window,Qt::Key_N,Qt::ControlModifier); };
+    const auto promptVisible = [&] { return confirmation->property("visible").toBool(); };
+    newProject();
+    require(promptVisible(),"Ctrl+N did not prompt about unsaved changes.");
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTest::qWait(150);
+    require(preview.dirty() && preview.projectUrl()==copy && !promptVisible(),"Cancel replaced the current project.");
+    const auto beforeDiscard = read(copy);
+    newProject();
+    require(promptVisible() && QMetaObject::invokeMethod(confirmation,"discarded"),"Cannot discard changes.");
+    QTest::qWait(150);
+    require(!preview.loaded() && !preview.dirty() && preview.projectUrl().isEmpty() && !preview.canUndo() &&
+        preview.importedSources().empty() && read(copy)==beforeDiscard,"Discard did not start a blank project.");
+    preview.openProject(copy);
+    ready();
+    preview.setVolume(preview.volume()==.5 ? .75 : .5);
+    newProject();
+    require(promptVisible() && QMetaObject::invokeMethod(confirmation,"accept") &&
+        !preview.loaded() && preview.clips().empty() && read(copy)!=beforeDiscard,"Save before New project failed.");
+    QTest::qWait(150);
+    preview.openProject(copy);
+    ready();
+    newProject();
+    require(!promptVisible() && !preview.loaded() && preview.projectUrl().isEmpty(),"Clean project prompted on Ctrl+N.");
+    preview.openProject(copy);
+    ready();
+    preview.setVolume(preview.volume()==.5 ? .75 : .5);
     window->close();
     require(confirmation->property("visible").toBool(),"Closing did not prompt about unsaved changes.");
     require(QMetaObject::invokeMethod(confirmation,"accept") && !preview.dirty() && !window->isVisible(),

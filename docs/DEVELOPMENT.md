@@ -232,7 +232,8 @@ $projectSmokeOutput = Join-Path $SpliceletRoot ('artifacts/project-smoke-' + (Ge
 & .\artifacts\build\Release\splicelet.exe --project-smoke --muted --output $projectSmokeOutput '<first media>' '<second media>' '<third media>' | Write-Output
 ```
 
-The project smoke checks the save/reopen round trip, recent projects, saved-state
+The project smoke checks **Ctrl+N** with clean and unsaved projects, including
+Save, Discard and Cancel. It also checks the save/reopen round trip, recent projects, saved-state
 tracking, shortcuts, unsaved prompts, and opening cancellation. It compares
 cached and freshly inspected indexes and exact source grids, then checks reuse
 and rebuilding an invalid entry during project open. It also exercises clip

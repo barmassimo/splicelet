@@ -158,6 +158,7 @@ public:
     Q_INVOKABLE void open(const QUrl& url);
     Q_INVOKABLE void importUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void cancelImport();
+    Q_INVOKABLE void newProject();
     Q_INVOKABLE void openProject(const QUrl& url);
     Q_INVOKABLE void openRecentProject(const QString& path);
     Q_INVOKABLE bool saveProject(const QUrl& url);

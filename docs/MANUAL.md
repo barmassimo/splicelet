@@ -38,6 +38,7 @@ without audio contributes silence.
 
 | Action | Control |
 |---|---|
+| Start a blank project | **File > New project** or **Ctrl+N** |
 | Open project | **File > Open project…** or **Ctrl+O** |
 | Reopen a recent project | **File > Open recent project**. Hover a filename for its full path. |
 | Save project | **File > Save project** or **Ctrl+S** |
@@ -56,8 +57,9 @@ starts paused at the beginning, with a fresh selection and undo history.
 Imports and project opens reuse cached indexes for unchanged sources. The
 application rebuilds an index when its cache entry is unavailable or invalid.
 
-When opening another project or closing with unsaved edits, choose **Save**,
-**Discard**, or **Cancel**. Undo and Redo update the unsaved marker against the
+When starting a new project, opening another project or closing with unsaved
+edits, choose **Save**, **Discard**, or **Cancel**. Cancelling the save dialog
+or a failed save keeps the current project open. Undo and Redo update the unsaved marker against the
 last saved timeline and source library. Export produces a rendered MP4.
 
 ## Playback

@@ -126,7 +126,9 @@ The import worker stages an open by checking source identities and preparing
 grids before validating the timeline.
 Only a current, successful open replaces the live state. Removed source slots
 retain canvas and timing metadata so they need no media file on reopen. Undo
-history starts over when a project is reopened.
+history starts over when a project is reopened. New project invalidates
+playback jobs and clears the timeline, source library and project settings.
+Recent projects and persistent media caches survive the reset.
 
 Imports and project opens share a persistent source index cache under
 `artifacts/source-index/`. Entries bind a source path, size and modification

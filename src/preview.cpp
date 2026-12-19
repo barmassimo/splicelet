@@ -368,6 +368,47 @@ bool Preview::saveProject(const QUrl& url) {
 void Preview::openRecentProject(const QString& path) {
     openProject(QUrl::fromLocalFile(path));
 }
+void Preview::newProject() {
+    if (closed_ || importing_ || exporting_) return;
+    ++generation_;
+    previewClock_.store(-1.);
+    {
+        std::lock_guard lock(mutex_);
+        videoJob_.reset(); audioJob_.reset();
+        frames_.clear(); audio_.clear(); audioSamples_ = 0;
+        videoError_.clear(); audioError_.clear();
+        videoEof_ = audioEof_ = true;
+    }
+    condition_.notify_all();
+    stopSink(); sink_.reset();
+    audioStatus_ = outputDisabled_ ? "Muted (wall clock)" : "No source";
+    playing_ = buffering_ = prepared_ = frameReady_ = liveSeek_ = fittedFrames_ = false;
+    playbackVideoParts_.reset(); playbackAudioParts_.reset(); playbackLoopEnd_.reset();
+    playbackDuration_ = position_ = base_ = shownPosition_ = 0.;
+    progress_ = importMs_ = seekMs_ = 0.;
+    indexedParts_.clear(); frameTimes_.clear(); frameGaps_.clear(); indexedDuration_ = -1.;
+    backwardBoundaryTimer_.invalidate();
+    updateLoopSelection(false);
+    timeline_.reset(); source_.reset(); sources_.clear(); sourceIdentities_.clear();
+    visuals_.sync({}, {}, {});
+    projectUrl_ = QUrl{};
+    waveformGain_ = savedWaveformGain_ = volume_ = savedVolume_ = 1.;
+    pendingExport_.reset(); exportStatus_.clear(); exportProgress_ = 0.; exportStatusError_ = false;
+    QImage black(1,1,QImage::Format_RGB888);
+    black.fill(Qt::black);
+    provider_->put(black);
+    ++revision_;
+    setStatus("Import a source to begin.");
+    Q_EMIT projectChanged();
+    Q_EMIT sourcesChanged();
+    Q_EMIT editChanged();
+    Q_EMIT timelineViewReset();
+    Q_EMIT waveformGainChanged();
+    Q_EMIT listeningChanged();
+    Q_EMIT frameChanged();
+    Q_EMIT frameLabelChanged();
+    Q_EMIT exportChanged();
+}
 void Preview::openProject(const QUrl& url) {
     if (closed_ || exporting_ || importing_) return;
     const QFileInfo file(url.toLocalFile());

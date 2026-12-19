@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **File > New project** (**Ctrl+N**) starts a blank project after prompting
+  to save any unsaved changes.
+
 - Sources shows placeholder rows for files being indexed or queued for import.
 - A line shows where a dragged source will land in the library.
 
